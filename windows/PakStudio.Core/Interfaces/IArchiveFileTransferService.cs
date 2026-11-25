@@ -4,9 +4,24 @@ namespace PakStudio.Core.Interfaces;
 
 public interface IArchiveFileTransferService
 {
-    ArchiveFileNode ImportFile(ArchiveFolderNode destination, string sourcePath);
+    /// <param name="replacing">
+    /// The item this import is going to replace, when the caller stages the import in a
+    /// detached root so the incoming data is read before the original is removed. The
+    /// safety limits are then measured against the document that item belongs to, less
+    /// the item itself, instead of against the empty staging root.
+    /// </param>
+    ArchiveFileNode ImportFile(
+        ArchiveFolderNode destination,
+        string sourcePath,
+        ArchiveNode? replacing = null);
 
-    ArchiveFolderNode ImportDirectory(ArchiveFolderNode destination, string sourcePath);
+    /// <param name="replacing">
+    /// The item this import is going to replace; see <see cref="ImportFile" />.
+    /// </param>
+    ArchiveFolderNode ImportDirectory(
+        ArchiveFolderNode destination,
+        string sourcePath,
+        ArchiveNode? replacing = null);
 
     string Export(ArchiveNode node, string destinationDirectory, bool replaceExisting = false);
 

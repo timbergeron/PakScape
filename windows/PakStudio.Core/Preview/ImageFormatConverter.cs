@@ -233,9 +233,10 @@ public static class ImageFormatConverter
         byte blue,
         ReadOnlySpan<byte> palette)
     {
-        var bestIndex = 1;
+        // Only index 255 is transparent in a Quake pic; index 0 is ordinary black.
+        var bestIndex = 0;
         var bestDistance = int.MaxValue;
-        for (var index = 1; index <= 254; index++)
+        for (var index = 0; index <= 254; index++)
         {
             var offset = index * 3;
             var deltaRed = red - palette[offset];

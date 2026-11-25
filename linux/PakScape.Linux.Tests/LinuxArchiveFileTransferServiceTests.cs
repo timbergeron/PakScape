@@ -396,6 +396,63 @@ public sealed class LinuxArchiveFileTransferServiceTests
         }
     }
 
+    [Fact]
+    public void AStagedReplacementReclaimsTheBudgetOfTheItemItReplaces()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var root = ArchiveFolderNode.CreateRoot();
+            var replaced = ArchiveTreeEditor.AddFile(root, "original.txt", [1]);
+            for (var index = 1; index < ArchiveSafetyLimits.MaximumEntryCount; index++)
+            {
+                root.Files.Add(new ArchiveFileNode($"file{index}", []));
+            }
+            var source = Path.Combine(directory, "incoming.txt");
+            File.WriteAllText(source, "incoming");
+            using var service = new LinuxArchiveFileTransferService();
+
+            /* A replacement is staged in a detached root, so the limits have to be read
+             * off the document the replaced item lives in, less that item. */
+            var imported = service.ImportFile(ArchiveFolderNode.CreateRoot(), source, replaced);
+
+            Assert.Equal("incoming.txt", imported.Name);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AStagedReplacementIsStoppedByTheEntryLimitWhileItReads()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var root = ArchiveFolderNode.CreateRoot();
+            var replaced = ArchiveTreeEditor.AddFile(root, "original.txt", [1]);
+            for (var index = 1; index < ArchiveSafetyLimits.MaximumEntryCount; index++)
+            {
+                root.Files.Add(new ArchiveFileNode($"file{index}", []));
+            }
+            var source = Path.Combine(directory, "incoming");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "a.txt"), "a");
+            File.WriteAllText(Path.Combine(source, "b.txt"), "b");
+            using var service = new LinuxArchiveFileTransferService();
+
+            /* Two files plus their folder cannot fit where one file came out, and the
+             * import has to say so before it reads the whole tree into memory. */
+            Assert.Throws<ArchiveValidationException>(
+                () => service.ImportDirectory(ArchiveFolderNode.CreateRoot(), source, replaced));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static ArchiveFolderNode CreateDeepDestination(int depth)
     {
         var folder = ArchiveFolderNode.CreateRoot();

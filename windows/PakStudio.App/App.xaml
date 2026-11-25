@@ -10,7 +10,6 @@
                 <ResourceDictionary Source="Themes/Controls.xaml" />
                 <ResourceDictionary Source="Themes/TreeViews.xaml" />
                 <ResourceDictionary Source="Themes/ListViews.xaml" />
-                <ResourceDictionary Source="Themes/Toolbars.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

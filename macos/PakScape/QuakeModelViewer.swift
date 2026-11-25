@@ -94,29 +94,47 @@ struct QuakeModelTextureResolver {
         return files
     }
 
-    /// Reads a Quake III skin file that remaps surfaces to textures.
+    /// Reads the Quake III skin file that remaps surfaces to textures. Skins are
+    /// named "<part>_<skin>.skin" beside the mesh and the engine's own default skin
+    /// is named "default", so that one is preferred and otherwise the first sibling
+    /// skin is used. Exactly one is applied, as the engine shows one skin at a time.
     func skinOverrides() -> [String: String] {
         var overrides: [String: String] = [:]
-        for index in 0 ..< 4 {
-            let path = combine(folderPath, "\(baseName)_\(index).skin")
-            guard let node = files[path.lowercased()],
-                  let data = loadData(node),
-                  let text = String(data: data, encoding: .utf8) else {
-                break
-            }
+        guard let node = findSkinFile(),
+              let data = loadData(node),
+              let text = String(data: data, encoding: .utf8) else {
+            return overrides
+        }
 
-            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-                guard let separator = line.firstIndex(of: ",") else { continue }
-                let surface = line[line.startIndex ..< separator]
-                    .trimmingCharacters(in: .whitespaces)
-                let texture = line[line.index(after: separator) ..< line.endIndex]
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !surface.isEmpty, !texture.isEmpty {
-                    overrides[surface.lowercased()] = texture
-                }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard let separator = line.firstIndex(of: ",") else { continue }
+            let surface = line[line.startIndex ..< separator]
+                .trimmingCharacters(in: .whitespaces)
+            let texture = line[line.index(after: separator) ..< line.endIndex]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !surface.isEmpty, !texture.isEmpty {
+                overrides[surface.lowercased()] = texture
             }
         }
         return overrides
+    }
+
+    private func findSkinFile() -> PakNode? {
+        let prefix = combine(folderPath, "\(baseName)_").lowercased()
+        if let preferred = files[prefix + "default.skin"] {
+            return preferred
+        }
+
+        var first: (path: String, node: PakNode)?
+        for (path, node) in files {
+            guard path.hasPrefix(prefix), path.hasSuffix(".skin") else { continue }
+            /* A nested folder that happens to share the prefix is not a sibling. */
+            guard !path.dropFirst(prefix.count).contains("/") else { continue }
+            if first == nil || path < first!.path {
+                first = (path, node)
+            }
+        }
+        return first?.node
     }
 
     func image(for requestedName: String) -> NSImage? {

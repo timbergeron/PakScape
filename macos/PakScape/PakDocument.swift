@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -15,6 +16,7 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
 
     @Published var pakFile: PakFile
     var fileURL: URL?
+    private var hasReportedBackupFailure = false
 
     static var readableContentTypes: [UTType] {
         [UTType.pakArchive, UTType.pk3Archive, UTType.kpfArchive]
@@ -64,6 +66,15 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
         return FileWrapper(regularFileWithContents: packResult.data)
     }
 
+    /*
+     * Under the App Sandbox the app may write exactly one sibling of a document it
+     * was handed: a related item, meaning the document's own name carrying an
+     * extension the app declares, reached through a file coordinator - the
+     * coordinator is what asks for the sandbox extension. So the backup replaces
+     * the archive's extension (archive.bak) rather than following it
+     * (archive.pak.bak), and the write cannot be atomic: the temporary sibling an
+     * atomic write needs is not a related item and would be refused.
+     */
     private func createBackupIfNeeded() {
         let shouldBackUp = UserDefaults.standard.object(
             forKey: PakScapePreferencesKey.backupBeforeSave
@@ -72,19 +83,53 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
               let fileURL,
               FileManager.default.fileExists(atPath: fileURL.path) else { return }
 
-        let fileManager = FileManager.default
-        let backupURL = fileURL.appendingPathExtension("bak")
-        let temporaryURL = backupURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(backupURL.lastPathComponent).\(UUID().uuidString)")
-
-        do {
-            try fileManager.copyItem(at: fileURL, to: temporaryURL)
-            if fileManager.fileExists(atPath: backupURL.path) {
-                try fileManager.removeItem(at: backupURL)
+        let backupURL = fileURL.deletingPathExtension().appendingPathExtension("bak")
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(
+            readingItemAt: fileURL,
+            options: [.withoutChanges],
+            writingItemAt: backupURL,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { readURL, writeURL in
+            let fileManager = FileManager.default
+            do {
+                if fileManager.fileExists(atPath: writeURL.path) {
+                    try fileManager.removeItem(at: writeURL)
+                }
+                try fileManager.copyItem(at: readURL, to: writeURL)
+            } catch {
+                copyError = error
             }
-            try fileManager.moveItem(at: temporaryURL, to: backupURL)
-        } catch {
-            try? fileManager.removeItem(at: temporaryURL)
+        }
+
+        if let failure = coordinationError ?? copyError {
+            reportBackupFailure(failure, at: backupURL)
+        }
+    }
+
+    /*
+     * A backup that cannot be written has to say so. The save the user asked for
+     * still goes through, but the preference must not quietly do nothing. One
+     * notice is enough: the cause will not change from one save to the next.
+     */
+    private func reportBackupFailure(_ error: Error, at backupURL: URL) {
+        guard !hasReportedBackupFailure else { return }
+        hasReportedBackupFailure = true
+        let name = backupURL.lastPathComponent
+        let reason = error.localizedDescription
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "PakScape could not write the backup \u{201C}\(name)\u{201D}."
+            alert.informativeText = reason + "\n\n"
+                + "The archive itself was saved. A backup is written beside the "
+                + "archive, so this can happen when the folder it sits in is "
+                + "read-only. Turn the backup off in Settings, or move the archive "
+                + "somewhere writable."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
         }
     }
 }

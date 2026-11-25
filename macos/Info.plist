@@ -44,6 +44,26 @@
 				<string>com.timbergeron.PakScape.kpf</string>
 			</array>
 		</dict>
+		<!--
+			The App Sandbox lets an app write one sibling of a document it was given:
+			a related item, meaning the same name under a declared extension. This
+			entry is what makes the backup written next to an archive a related item.
+			It claims nothing in the Finder: the app is not offered as a .bak handler.
+		-->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PakScape Archive Backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>None</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>NSIsRelatedItemType</key>
+			<true/>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.timbergeron.PakScape.archive-backup</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
@@ -110,6 +130,23 @@
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.timbergeron.PakScape.archive-backup</string>
+			<key>UTTypeDescription</key>
+			<string>PakScape archive backup</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>bak</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>com.timbergeron.pakscape.archive-item-drag</string>

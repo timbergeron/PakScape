@@ -1,5 +1,6 @@
 #include "pakscape_model.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -162,10 +163,45 @@ std::vector<unsigned char> buildSpr(int frames, int groupMembers, int version = 
         appendI32(bytes, 1);  // SPR_GROUP
         appendI32(bytes, groupMembers);
         for (int member = 0; member < groupMembers; member++) {
-            appendFloat(bytes, 0.05f);
+            /* Cumulative stamps, the way Quake writes them: 0.05s per member. */
+            appendFloat(bytes, 0.05f * static_cast<float>(member + 1));
         }
         for (int member = 0; member < groupMembers; member++) {
             appendFrame(16 + member * 8);
+        }
+    }
+    return bytes;
+}
+
+/* One sprite frame holding one group, with the group's stamps written verbatim. */
+std::vector<unsigned char> buildSprGroup(const std::vector<float> &stamps) {
+    std::vector<unsigned char> bytes;
+
+    appendU32(bytes, 0x50534449);  // "IDSP"
+    appendI32(bytes, 1);
+    appendI32(bytes, 2);        // view parallel
+    appendFloat(bytes, 32.0f);  // bounding radius
+    appendI32(bytes, 32);       // canvas width
+    appendI32(bytes, 32);       // canvas height
+    appendI32(bytes, 1);        // one frame, which is the group
+    appendFloat(bytes, 0.0f);   // beam length
+    appendI32(bytes, 0);        // sync type
+
+    appendI32(bytes, 1);  // SPR_GROUP
+    appendI32(bytes, static_cast<int>(stamps.size()));
+    for (const float stamp : stamps) {
+        appendFloat(bytes, stamp);
+    }
+    for (size_t member = 0; member < stamps.size(); member++) {
+        /* Members differ in size so a changed frame is visible in the render. */
+        const int size = 16 + static_cast<int>(member) * 8;
+        appendI32(bytes, -size / 2);
+        appendI32(bytes, size / 2);
+        appendI32(bytes, size);
+        appendI32(bytes, size);
+        for (int index = 0; index < size * size; index++) {
+            const bool border = index < size || index >= size * (size - 1);
+            bytes.push_back(border ? 255 : 15);
         }
     }
     return bytes;
@@ -909,6 +945,61 @@ void testSpr() {
         pkm_model_get_stats(groupModel, &stats);
         check(stats.frame_count == 8, "group members are counted as frames");
         pkm_model_destroy(groupModel);
+    }
+
+    /*
+     * A group's stamps are cumulative, so members ending at 0.1s and 0.4s are shown
+     * for 0.1s and 0.3s. Reading the stamps as durations would hold the second for
+     * 0.4s, which is what the step counts below rule out.
+     */
+    const std::vector<unsigned char> paced = buildSprGroup({0.1f, 0.4f});
+    pkm_model *pacedModel =
+        pkm_model_create(paced.data(), paced.size(), "spr", error, sizeof(error));
+    check(pacedModel != nullptr, "a sprite group with cumulative stamps parses");
+    if (pacedModel != nullptr) {
+        pkm_view *pacedView = pkm_view_create(pacedModel);
+        check(pacedView != nullptr, "a paced sprite view is created");
+        if (pacedView != nullptr) {
+            /*
+             * Let the camera finish easing into frame first: once it is settled and
+             * the idle orbit is off, a redraw can only mean the flipbook moved on.
+             * Re-asserting playback rewinds the frame clock without disturbing it.
+             */
+            pkm_view_set_auto_rotate(pacedView, 0);
+            settle(pacedView);
+            pkm_view_set_animation_enabled(pacedView, 1);
+            renderFrame(pacedView, 48, 48);
+            const auto stepsToNextFrame = [&]() {
+                for (int step = 1; step <= 200; step++) {
+                    if (pkm_view_advance(pacedView, 0.01) != 0) {
+                        renderFrame(pacedView, 48, 48);
+                        return step;
+                    }
+                }
+                return 0;
+            };
+            /* Which member is showing depends on where settling left the clock. */
+            const int firstHold = stepsToNextFrame();
+            const int secondHold = stepsToNextFrame();
+            const int shortHold = std::min(firstHold, secondHold);
+            const int longHold = std::max(firstHold, secondHold);
+            check(shortHold >= 9 && shortHold <= 11, "one member holds for the 0.1s stamp");
+            check(longHold >= 28 && longHold <= 32,
+                  "the other holds the 0.3s step up to 0.4s, not the 0.4s stamp itself");
+            pkm_view_destroy(pacedView);
+        }
+        pkm_model_destroy(pacedModel);
+    }
+
+    /* Quake rejects stamps that do not climb; the viewer plays them at its own rate. */
+    const std::vector<unsigned char> flat = buildSprGroup({0.2f, 0.2f, 0.1f});
+    pkm_model *flatModel =
+        pkm_model_create(flat.data(), flat.size(), "spr", error, sizeof(error));
+    check(flatModel != nullptr, "a sprite group with flat stamps still parses");
+    if (flatModel != nullptr) {
+        pkm_model_get_stats(flatModel, &stats);
+        check(stats.frame_count == 3, "every member of a flat group is still a frame");
+        pkm_model_destroy(flatModel);
     }
 
     /* A sprite with one frame has nothing to play, so it must idle like a mesh. */

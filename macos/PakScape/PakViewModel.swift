@@ -332,7 +332,7 @@ final class PakViewModel: NSObject, ObservableObject {
 
     private func skyboxFaceSet(for node: PakNode) -> PakSkyboxFaceSet? {
         guard let root = pakFile?.root,
-              let folder = findParent(of: node, in: root) else {
+              let folder = parentNode(of: node, in: root) else {
             return nil
         }
         guard let faceSet = PakSkyboxFaceSet(selected: node, siblings: folder.children ?? []) else {
@@ -1511,7 +1511,7 @@ final class PakViewModel: NSObject, ObservableObject {
 
     private func companionThumbnailNode(for node: PakNode) -> PakNode? {
         guard let root = pakFile?.root,
-              let folder = findParent(of: node, in: root) else {
+              let folder = parentNode(of: node, in: root) else {
             return nil
         }
 
@@ -2240,7 +2240,7 @@ extension Notification.Name {
     static let pakAudioPreviewStateDidChange = Notification.Name("PakAudioPreviewStateDidChange")
 }
 
-private enum NativeImagePreviewRenderer {
+enum NativeImagePreviewRenderer {
     static func renderImage(data: Data) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

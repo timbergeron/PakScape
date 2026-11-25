@@ -43,7 +43,19 @@ public sealed class ArchiveThumbnailService
             return new CacheEntry(null);
         }
 
-        GenerationSlots.Wait();
+        /*
+         * Text and audio thumbnails can only be drawn on the UI thread, so the
+         * background workers holding these slots end up waiting on it. A UI-thread
+         * caller must therefore never queue behind them: it would be waiting for a
+         * slot that is waiting for the very thread it is blocking. Its own work is
+         * bounded, so it just runs, and only background work is throttled.
+         */
+        var throttled = Application.Current?.Dispatcher is not { } dispatcher ||
+                        !dispatcher.CheckAccess();
+        if (throttled)
+        {
+            GenerationSlots.Wait();
+        }
         try
         {
             if (IsNativeModelThumbnail(file) &&
@@ -73,7 +85,10 @@ public sealed class ArchiveThumbnailService
         }
         finally
         {
-            GenerationSlots.Release();
+            if (throttled)
+            {
+                GenerationSlots.Release();
+            }
         }
     }
 

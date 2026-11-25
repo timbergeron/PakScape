@@ -236,10 +236,10 @@ enum PakImageConverter {
                 continue
             }
 
-            var bestIndex = 1
+            var bestIndex = 0
             var bestDistance = Int.max
-            // Index 0 is conventionally reserved and 255 is the transparent color.
-            for paletteIndex in 1...254 {
+            // Only index 255 is transparent in a Quake pic; index 0 is ordinary black.
+            for paletteIndex in 0...254 {
                 let paletteOffset = paletteIndex * 3
                 let deltaRed = Int(red) - Int(palette[paletteOffset])
                 let deltaGreen = Int(green) - Int(palette[paletteOffset + 1])

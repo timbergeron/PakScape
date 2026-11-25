@@ -11,7 +11,10 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
     private readonly string _previewDirectory = CreatePrivatePreviewDirectory();
     private bool _disposed;
 
-    public ArchiveFileNode ImportFile(ArchiveFolderNode destination, string sourcePath)
+    public ArchiveFileNode ImportFile(
+        ArchiveFolderNode destination,
+        string sourcePath,
+        ArchiveNode? replacing = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
@@ -23,8 +26,9 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
             throw new FileNotFoundException("The selected file does not exist.", sourcePath);
         }
 
-        ArchiveSafetyLimits.EnsurePathDepth(destination.Depth + 1, "The imported file");
-        var budget = new ImportBudget(destination);
+        var scope = LimitScope(destination, replacing);
+        ArchiveSafetyLimits.EnsurePathDepth(scope.Depth + 1, "The imported file");
+        var budget = new ImportBudget(scope, replacing);
         budget.RegisterEntry();
         var data = ReadFileWithLimits(info, budget);
 
@@ -35,7 +39,10 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
             info.LastWriteTimeUtc);
     }
 
-    public ArchiveFolderNode ImportDirectory(ArchiveFolderNode destination, string sourcePath)
+    public ArchiveFolderNode ImportDirectory(
+        ArchiveFolderNode destination,
+        string sourcePath,
+        ArchiveNode? replacing = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
@@ -47,9 +54,10 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
             throw new DirectoryNotFoundException($"The selected folder does not exist: {sourcePath}");
         }
 
-        var preflightBudget = new ImportBudget(destination);
+        var scope = LimitScope(destination, replacing);
+        var preflightBudget = new ImportBudget(scope, replacing);
         preflightBudget.RegisterEntry();
-        PreflightDirectory(source.FullName, preflightBudget, destination.Depth + 1);
+        PreflightDirectory(source.FullName, preflightBudget, scope.Depth + 1);
         var importedRoot = ArchiveTreeEditor.CreateFolder(destination, source.Name);
         try
         {
@@ -206,6 +214,14 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
             // Temporary export cleanup is best effort.
         }
     }
+
+    /*
+     * An import staged in a detached root still has to be measured against the document
+     * the replaced item lives in. A plain import is already rooted in that document.
+     */
+    private static ArchiveFolderNode LimitScope(
+        ArchiveFolderNode destination,
+        ArchiveNode? replacing) => replacing?.Parent ?? destination;
 
     private static void PreflightDirectory(string sourcePath, ImportBudget budget, int depth)
     {
@@ -447,13 +463,16 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
         private int _entryCount;
         private long _totalSize;
 
-        public ImportBudget(ArchiveFolderNode destination)
+        private readonly ArchiveNode? _replaced;
+
+        public ImportBudget(ArchiveFolderNode destination, ArchiveNode? replaced = null)
         {
             var root = destination;
             while (root.Parent is { } parent)
             {
                 root = parent;
             }
+            _replaced = replaced;
             RegisterExistingChildren(root);
         }
 
@@ -478,11 +497,20 @@ public sealed class LinuxArchiveFileTransferService : IArchiveFileTransferServic
         {
             foreach (var childFolder in folder.Folders)
             {
+                /* A replaced item is about to leave, so it does not spend any budget. */
+                if (ReferenceEquals(childFolder, _replaced))
+                {
+                    continue;
+                }
                 RegisterEntry();
                 RegisterExistingChildren(childFolder);
             }
             foreach (var file in folder.Files)
             {
+                if (ReferenceEquals(file, _replaced))
+                {
+                    continue;
+                }
                 RegisterEntry();
                 ArchiveSafetyLimits.EnsureFileSize(file.Size, $"'{file.Name}'");
                 CommitSize(file.Size);

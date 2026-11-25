@@ -18,8 +18,26 @@ internal sealed class OpenGlModelSurface : OpenGlControlBase
     protected override void OnOpenGlInit(GlInterface gl)
     {
         base.OnOpenGlInit(gl);
+        if (!SupportsFixedFunction(GlVersion))
+        {
+            /* Nothing the native renderer draws exists here, so give up the surface
+             * instead of showing an empty viewport. */
+            _owner.FallBackFromOpenGl();
+            return;
+        }
         RequestNextFrameRendering();
     }
+
+    /// <summary>
+    /// The native renderer draws with the fixed-function pipeline, which a core
+    /// profile removed and an ES context never had.
+    /// </summary>
+    private static bool SupportsFixedFunction(GlVersion version) =>
+        version.Type == GlProfileType.OpenGL &&
+        version.Major >= 1 &&
+        (version.IsCompatibilityProfile ||
+         version.Major < 3 ||
+         (version.Major == 3 && version.Minor < 2));
 
     protected override void OnOpenGlDeinit(GlInterface gl)
     {

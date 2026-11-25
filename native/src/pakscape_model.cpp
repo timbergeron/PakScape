@@ -1884,13 +1884,30 @@ bool parseSpr(const Reader &reader, pkm_model &model, std::string &error) {
         }
         cursor += static_cast<size_t>(members) * 4;
 
+        /*
+         * A group's intervals are cumulative timestamps, not durations: each value is
+         * the time its member stops being shown, which is why R_GetSpriteFrame wraps
+         * time modulo the last one and takes the first member past it. A member's own
+         * duration is therefore the step up from the value before it, the same way the
+         * MDL frame groups above are read.
+         */
+        float previous = 0.0f;
         for (int member = 0; member < members; member++) {
-            float interval = kDefaultSpriteInterval;
-            if (!reader.float32(intervalOffset + static_cast<size_t>(member) * 4, interval) ||
-                interval <= 0.0f) {
-                interval = kDefaultSpriteInterval;
+            float cumulative = 0.0f;
+            float duration = kDefaultSpriteInterval;
+            if (reader.float32(intervalOffset + static_cast<size_t>(member) * 4, cumulative) &&
+                cumulative > previous) {
+                duration = cumulative - previous;
+                previous = cumulative;
+            } else {
+                /*
+                 * Quake refuses to load a group whose stamps do not climb. Keep the
+                 * preview playing at the default rate instead, and carry the clock
+                 * forward so one bad stamp does not skew the members after it.
+                 */
+                previous += kDefaultSpriteInterval;
             }
-            if (!readFrame(interval)) {
+            if (!readFrame(duration)) {
                 return false;
             }
         }

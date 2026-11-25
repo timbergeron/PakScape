@@ -6,6 +6,37 @@ Notable user-visible changes are documented here.
 
 ### Fixed
 
+- Grouped sprite frames now play at Quake's own pace on every platform: an SPR
+  group's intervals are cumulative timestamps, so each member is shown for the
+  step up from the one before it rather than for the whole stamp.
+- Pure black now survives a save to LMP on Windows, Linux, and macOS. The
+  encoder skipped palette index 0, which pushed black to the nearest dark grey;
+  only index 255 is the transparent one.
+- Model previews now pick one Quake III skin the way the engine does, preferring
+  the model's "default" skin and reading every sibling skin file rather than
+  stopping at the first gap and letting the highest-numbered file win.
+- Linux model previews ask for an OpenGL context that still has the
+  fixed-function pipeline the native renderer draws with, and hand the preview
+  back to the software renderer when the driver has none, instead of leaving an
+  empty viewport. Their GL textures are also released while the context is still
+  current, so previews no longer accumulate textures in Avalonia's shared
+  context.
+- Windows no longer deadlocks when Get Info builds a text or audio thumbnail
+  while background thumbnails are waiting on the UI thread.
+- Staged replacement imports on Windows and Linux measure the archive's entry,
+  size, and depth limits against the real document, less the item being
+  replaced, so an oversized replacement is refused while it reads instead of
+  after the whole tree is in memory.
+- macOS can write its "back up before saving" copy again: the App Sandbox only
+  permits a declared related item, so the backup is now written beside the
+  archive as `name.bak` through a file coordinator, and a backup that still
+  cannot be written says so instead of failing silently.
+- macOS Command-X, Command-V, and Command-A now reach the toolbar search field
+  and inline renames while text is being edited, rather than being taken by the
+  archive commands.
+- The macOS app builds again: the previous release left behind call sites for a
+  renamed helper, deleted inline-rename state, and a file-private image renderer
+  used from another file.
 - Linux can now drag items out of the archive from every view, not only
   Details, and pressing a selected item no longer drops the rest of a
   multi-item selection before the drag starts.

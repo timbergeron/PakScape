@@ -431,9 +431,6 @@ struct ContentView: View {
                 }
                 .onChange(of: selectedFileIDs) { _, newValue in
                     updateSelection(ids: newValue, in: folder)
-                    if let renamingID = renamingNodeID, !newValue.contains(renamingID) {
-                        cancelRenaming()
-                    }
                     if quickLookOnSelection,
                        !model.selectedNodes.isEmpty,
                        !PakQuickLook.shared.isVisible,
@@ -451,21 +448,12 @@ struct ContentView: View {
             selectedFileIDs.removeAll()
             model.selectedFile = nil
             model.selectedNodes = []
-            cancelRenaming()
-        }
-        .onChange(of: renamingFocus) { _, newValue in
-            if let renameID = renamingNodeID, renameID != newValue {
-                commitRename()
-            }
         }
         .onChange(of: searchText) { _, _ in
             guard let folder = model.currentFolder else { return }
             let visibleIDs = Set(displayedNodes(in: folder).map(\.id))
             let visibleSelection = selectedFileIDs.intersection(visibleIDs)
             updateSelection(ids: visibleSelection, in: folder)
-            if let renamingID = renamingNodeID, !visibleIDs.contains(renamingID) {
-                cancelRenaming()
-            }
         }
         // Global shortcut for delete
         .onKeyPress(keys: ["d"]) { press in
@@ -807,7 +795,11 @@ private extension ContentView {
             canZoomInIcons: detailViewStyle == .icons && iconZoomLevel < 2,
             canZoomOutIcons: detailViewStyle == .icons && iconZoomLevel > 0,
             cut: {
-                model.cutSelection()
+                /* The toolbar search field and inline renames own these shortcuts
+                 * while they are being edited; the archive only gets them after. */
+                if !performEditingAction(#selector(NSText.cut(_:))) {
+                    model.cutSelection()
+                }
             },
             copy: {
                 if !copyNameIfEditing() {
@@ -815,6 +807,9 @@ private extension ContentView {
                 }
             },
             paste: {
+                if performEditingAction(#selector(NSText.paste(_:))) {
+                    return
+                }
                 let inserted = model.pasteIntoCurrentFolder()
                 if !inserted.isEmpty {
                     selectedFileIDs = Set(inserted.map { $0.id })
@@ -824,7 +819,9 @@ private extension ContentView {
             canCopy: model.canCopy,
             canPaste: model.canPaste,
             selectAll: {
-                selectAllInCurrentFolder()
+                if !performEditingAction(#selector(NSText.selectAll(_:))) {
+                    selectAllInCurrentFolder()
+                }
             },
             canSelectAll: canSelectAllInCurrentFolder,
             enclosingFolder: {
@@ -907,6 +904,29 @@ private extension ContentView {
             }
         }
         _ = NSApp.sendAction(selector, to: nil, from: nil)
+    }
+
+    /*
+     * Replacing the standard pasteboard commands means this app, not AppKit, owns
+     * Command-X, -V and -A, so a text field being edited would lose them. Hand the
+     * matching editing action to the field editor first and only fall through to the
+     * archive when no text is being edited.
+     */
+    func performEditingAction(_ selector: Selector) -> Bool {
+        guard let window = window ?? NSApp.keyWindow,
+              let responder = window.firstResponder else {
+            return false
+        }
+        /* Only a field being edited takes these: tryToPerform does not consult an
+         * item's own validation, so a read-only text view would otherwise swallow
+         * the shortcut and leave the archive command with nothing to do. */
+        if let text = responder as? NSText {
+            return text.isEditable && text.tryToPerform(selector, with: nil) == true
+        }
+        if let field = responder as? NSTextField {
+            return field.isEditable && field.tryToPerform(selector, with: nil) == true
+        }
+        return false
     }
 
     func copyNameIfEditing() -> Bool {

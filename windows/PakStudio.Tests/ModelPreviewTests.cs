@@ -186,6 +186,28 @@ public sealed class ModelPreviewTests
     }
 
     [Fact]
+    public void TheDefaultSkinWinsOverANumberedSkin()
+    {
+        var root = ArchiveFolderNode.CreateRoot();
+        ArchiveTreeBuilder.AddFile(root, "models/test/body.md3", TestModels.CreateMd3("models/test/missing"));
+        ArchiveTreeBuilder.AddFile(root, "models/test/replacement.lmp", TestModels.CreatePalettedImage(8, 8, 15));
+        ArchiveTreeBuilder.AddFile(
+            root,
+            "models/test/body_0.skin",
+            "body,models/test/absent\n"u8.ToArray());
+        ArchiveTreeBuilder.AddFile(
+            root,
+            "models/test/body_default.skin",
+            "body,models/test/replacement\n"u8.ToArray());
+
+        var preview = ArchivePreviewBuilder.Build(
+            root.Folders[0].Folders[0].Files.First(file => file.Name == "body.md3"));
+        using var session = ModelPreviewSession.Create(preview.Model!, decodeEncodedImage: null);
+
+        Assert.Equal(1, session.Statistics.TexturedSurfaceCount);
+    }
+
+    [Fact]
     public void MissingSkinsAreReportedInTheStatusLine()
     {
         var root = ArchiveFolderNode.CreateRoot();

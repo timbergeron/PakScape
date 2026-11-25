@@ -41,6 +41,7 @@ public sealed class ModelTextureResolver
         };
 
     private readonly ArchiveFolderNode? _root;
+    private readonly ArchiveFolderNode? _modelFolder;
     private readonly string _folderPath;
     private readonly string _baseName;
 
@@ -54,6 +55,7 @@ public sealed class ModelTextureResolver
             root = parent;
         }
         _root = root;
+        _modelFolder = model.Parent;
         _folderPath = PathHelper.NormalizeArchivePath(model.Parent?.FullPath);
         _baseName = System.IO.Path.GetFileNameWithoutExtension(model.Name);
     }
@@ -90,34 +92,65 @@ public sealed class ModelTextureResolver
         return null;
     }
 
-    /// <summary>Reads a Quake III skin file that remaps surfaces to textures.</summary>
+    /// <summary>
+    /// Reads the Quake III skin file that remaps surfaces to textures. Skins are named
+    /// "&lt;part&gt;_&lt;skin&gt;.skin" beside the mesh, and the engine's own default skin
+    /// is named "default", so that one is preferred and otherwise the first sibling skin
+    /// is used. Exactly one is applied, the way the engine shows one skin at a time.
+    /// </summary>
     public IReadOnlyDictionary<string, string> ReadSkinOverrides()
     {
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < 4; index++)
+        if (FindSkinFile() is not { } file)
         {
-            var file = FindFile(Combine(_folderPath, $"{_baseName}_{index}.skin"));
-            if (file is null)
-            {
-                break;
-            }
+            return overrides;
+        }
 
-            foreach (var line in Encoding.UTF8.GetString(file.Data).Split('\n'))
+        foreach (var line in Encoding.UTF8.GetString(file.Data).Split('\n'))
+        {
+            var separator = line.IndexOf(',');
+            if (separator <= 0)
             {
-                var separator = line.IndexOf(',');
-                if (separator <= 0)
-                {
-                    continue;
-                }
-                var surface = line[..separator].Trim();
-                var texture = line[(separator + 1)..].Trim().TrimEnd('\r');
-                if (surface.Length > 0 && texture.Length > 0)
-                {
-                    overrides[surface] = texture;
-                }
+                continue;
+            }
+            var surface = line[..separator].Trim();
+            var texture = line[(separator + 1)..].Trim().TrimEnd('\r');
+            if (surface.Length > 0 && texture.Length > 0)
+            {
+                overrides[surface] = texture;
             }
         }
         return overrides;
+    }
+
+    private ArchiveFileNode? FindSkinFile()
+    {
+        if (_modelFolder is null)
+        {
+            return null;
+        }
+
+        var prefix = _baseName + "_";
+        var preferred = prefix + "default.skin";
+        ArchiveFileNode? first = null;
+        foreach (var file in _modelFolder.Files)
+        {
+            if (!file.Extension.Equals(".skin", StringComparison.OrdinalIgnoreCase) ||
+                !file.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (string.Equals(file.Name, preferred, StringComparison.OrdinalIgnoreCase))
+            {
+                return file;
+            }
+            if (first is null ||
+                string.Compare(file.Name, first.Name, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                first = file;
+            }
+        }
+        return first;
     }
 
     public bool TryResolve(string requestedName, out ResolvedModelTexture texture)

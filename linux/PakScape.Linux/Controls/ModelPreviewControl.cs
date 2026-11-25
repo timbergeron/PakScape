@@ -340,6 +340,9 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         }
     }
 
+    /// <summary>Hands the preview back to the software renderer for good.</summary>
+    internal void FallBackFromOpenGl() => FallBackToSoftwareRenderer();
+
     private void FallBackToSoftwareRenderer()
     {
         _usingOpenGl = false;
@@ -349,13 +352,31 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
             {
                 return;
             }
-            if (_glSurface is not null)
-            {
-                _glSurface.IsVisible = false;
-            }
+            /* Posted, so this never detaches the surface from inside its own render. */
+            DetachOpenGlSurface();
             _image.IsVisible = true;
             ResizeBuffer();
         });
+    }
+
+    /// <summary>
+    /// Takes the GL surface out of the tree, which is what makes Avalonia run
+    /// OnOpenGlDeinit - synchronously, and with the context current, the one moment
+    /// the viewer's textures can be handed back. Avalonia shares that context across
+    /// the app, so textures left behind here outlive the preview that uploaded them.
+    /// </summary>
+    private void DetachOpenGlSurface()
+    {
+        if (_glSurface is null)
+        {
+            return;
+        }
+
+        _glSurface.IsVisible = false;
+        if (_glSurface.Parent is Panel panel)
+        {
+            panel.Children.Remove(_glSurface);
+        }
     }
 
     internal void DeinitializeOpenGl() => _session.DeinitializeOpenGl();
@@ -710,6 +731,11 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         _skinBitmap = null;
         _bitmap?.Dispose();
         _bitmap = null;
+        /*
+         * Free the GL textures before the session that owns them goes: once it is
+         * disposed, the deinit Avalonia runs on detach can only be a no-op.
+         */
+        DetachOpenGlSurface();
         _session.Dispose();
     }
 

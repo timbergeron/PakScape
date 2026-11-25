@@ -2418,21 +2418,28 @@ public sealed class MainWindowViewModel : ViewModelBase
                     {
                         continue;
                     }
-                    var importDestination = decision == ImportConflictDecision.Replace
-                        ? ArchiveFolderNode.CreateRoot()
-                        : destination;
+                    /*
+                     * A replacement is staged in a detached root so the incoming item is
+                     * read in full before the original goes away. The original is handed
+                     * to the import so the archive's limits are still measured against
+                     * the real document, less the item on its way out.
+                     */
+                    var replacing = decision == ImportConflictDecision.Replace ? existing : null;
+                    var importDestination = replacing is null
+                        ? destination
+                        : ArchiveFolderNode.CreateRoot();
                     var node = await Task.Run(() =>
                     {
                         var attributes = File.GetAttributes(path);
                         return attributes.HasFlag(FileAttributes.Directory)
-                            ? (ArchiveNode)_fileTransferService.ImportDirectory(importDestination, path)
-                            : _fileTransferService.ImportFile(importDestination, path);
+                            ? (ArchiveNode)_fileTransferService.ImportDirectory(importDestination, path, replacing)
+                            : _fileTransferService.ImportFile(importDestination, path, replacing);
                     }).ConfigureAwait(true);
-                    if (decision == ImportConflictDecision.Replace && existing is not null)
+                    if (replacing is not null)
                     {
                         // Read and validate the incoming item before removing the original.
-                        node = ArchiveTreeEditor.ReplaceWith(existing, node);
-                        imported.Remove(existing);
+                        node = ArchiveTreeEditor.ReplaceWith(replacing, node);
+                        imported.Remove(replacing);
                     }
                     imported.Add(node);
                 }
