@@ -157,9 +157,13 @@ if(APPLE)
         INSTALL_NAME_DIR "@rpath")
     target_link_options(pakscape_audio PRIVATE
         "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports-macos.txt")
+    set_property(TARGET pakscape_audio APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports-macos.txt")
 elseif(UNIX)
     target_link_options(pakscape_audio PRIVATE
         "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports-linux.map")
+    set_property(TARGET pakscape_audio APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports-linux.map")
 endif()
 
 set_target_properties(pakscape_audio PROPERTIES
@@ -189,14 +193,19 @@ if(UNIX)
     target_link_libraries(pakscape_model PRIVATE Threads::Threads m)
 endif()
 if(APPLE)
+    target_compile_definitions(pakscape_model PRIVATE GL_SILENCE_DEPRECATION)
     set_target_properties(pakscape_model PROPERTIES
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_NAME_DIR "@rpath")
     target_link_options(pakscape_model PRIVATE
         "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports-model-macos.txt")
+    set_property(TARGET pakscape_model APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports-model-macos.txt")
 elseif(UNIX)
     target_link_options(pakscape_model PRIVATE
         "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports-model-linux.map")
+    set_property(TARGET pakscape_model APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports-model-linux.map")
 endif()
 
 set_target_properties(pakscape_model PROPERTIES

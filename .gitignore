@@ -19,5 +19,8 @@ linux/artifacts/
 windows/artifacts/
 *.user
 *.suo
-# Native audio build output
+# Native library build output
 native/build/
+# Local editor/agent state
+.claude/settings.local.json
+.claude/worktrees/

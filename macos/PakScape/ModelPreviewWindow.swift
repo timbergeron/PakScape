@@ -14,7 +14,7 @@ struct ModelPreviewItem {
 /// Presents the interactive model panel. Quick Look cannot host a live view, so
 /// models get their own window rather than a rendered still.
 @MainActor
-final class ModelPreviewPresenter {
+final class ModelPreviewPresenter: NSObject, NSWindowDelegate {
     static let shared = ModelPreviewPresenter()
 
     private var window: NSPanel?
@@ -28,6 +28,7 @@ final class ModelPreviewPresenter {
         guard !items.isEmpty else { return }
 
         let targetScreen = (NSApp.keyWindow ?? NSApp.mainWindow)?.screen ?? NSScreen.main
+        controller?.renderView.attach(viewer: nil)
         let controller = ModelPreviewController(items: items) { [weak self] in
             self?.hide()
         }
@@ -44,7 +45,14 @@ final class ModelPreviewPresenter {
     }
 
     func hide() {
+        controller?.renderView.attach(viewer: nil)
         window?.orderOut(nil)
+        window?.contentViewController = nil
+        controller = nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        controller?.renderView.attach(viewer: nil)
         window?.contentViewController = nil
         controller = nil
     }
@@ -56,6 +64,8 @@ final class ModelPreviewPresenter {
             backing: .buffered,
             defer: false
         )
+
+        panel.delegate = self
 
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true

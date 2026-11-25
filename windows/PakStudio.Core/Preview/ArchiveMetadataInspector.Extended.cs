@@ -420,14 +420,21 @@ public static partial class ArchiveMetadataInspector
     private static bool TryLastOggGranule(ReadOnlySpan<byte> data, out ulong granule)
     {
         granule = 0;
-        for (var cursor = data.Length - 27; cursor >= 0; cursor--)
+        var limit = data.Length - 27;
+        while (limit >= 0)
         {
-            if (!HasAscii(data, cursor, "OggS") || cursor > data.Length - 27)
+            var cursor = data[..(limit + 4)].LastIndexOf("OggS"u8);
+            if (cursor < 0)
             {
-                continue;
+                return false;
             }
-            granule = BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(cursor + 6, 8));
-            return granule != ulong.MaxValue;
+            var candidate = BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(cursor + 6, 8));
+            if (candidate != ulong.MaxValue)
+            {
+                granule = candidate;
+                return true;
+            }
+            limit = cursor - 1;
         }
         return false;
     }
@@ -664,7 +671,7 @@ public static partial class ArchiveMetadataInspector
         if (signature.Length == 4 && signature.EndsWith("CHN", StringComparison.Ordinal) &&
             char.IsDigit(signature[0])) return signature[0] - '0';
         if (signature.Length == 4 && signature.EndsWith("CH", StringComparison.Ordinal) &&
-            int.TryParse(signature[..2], out var channels)) return channels;
+            int.TryParse(signature[..2], NumberStyles.None, CultureInfo.InvariantCulture, out var channels)) return channels;
         return 0;
     }
 

@@ -203,6 +203,7 @@ final class LoopbackAssetServer {
     }
 
     private let lock = NSLock()
+    private let startLock = NSLock()
     private let netQueue = DispatchQueue(label: "com.pakscape.demo-handoff", qos: .userInitiated)
     private var listener: NWListener?
     private var entries: [String: Entry] = [:]
@@ -223,9 +224,12 @@ final class LoopbackAssetServer {
 
     /// Registers `assets` under unguessable paths and returns their loopback URLs.
     func publish(assets: [DemoPlaybackAsset], lifetime: TimeInterval) throws -> [URL] {
+        startLock.lock()
+        defer { startLock.unlock() }
+
         lock.lock()
         purgeExpiredLocked()
-        let alreadyRunning = listener != nil
+        let alreadyRunning = listener != nil && port != 0
         lock.unlock()
 
         if !alreadyRunning {
@@ -277,15 +281,34 @@ final class LoopbackAssetServer {
         let ready = DispatchSemaphore(value: 0)
         let failure = NSLock()
         var failureReason: String?
-        listener.stateUpdateHandler = { state in
+        var signaled = false
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
             switch state {
-            case .ready, .cancelled:
-                ready.signal()
+            case .ready:
+                failure.lock()
+                let shouldSignal = !signaled
+                signaled = true
+                failure.unlock()
+                if shouldSignal { ready.signal() }
+            case .cancelled:
+                failure.lock()
+                let shouldSignal = !signaled
+                signaled = true
+                failure.unlock()
+                if shouldSignal { ready.signal() }
+                if let self, let listener {
+                    self.clearIfCurrent(listener)
+                }
             case let .failed(error), let .waiting(error):
                 failure.lock()
                 failureReason = error.localizedDescription
+                let shouldSignal = !signaled
+                signaled = true
                 failure.unlock()
-                ready.signal()
+                if shouldSignal { ready.signal() }
+                if case .failed = state, let self, let listener {
+                    self.clearIfCurrent(listener)
+                }
             default:
                 break
             }
@@ -295,12 +318,12 @@ final class LoopbackAssetServer {
         }
         listener.start(queue: netQueue)
 
-        let signalled = ready.wait(timeout: .now() + 5) == .success
+        let didSignal = ready.wait(timeout: .now() + 5) == .success
         failure.lock()
         let reason = failureReason
         failure.unlock()
 
-        guard signalled, reason == nil,
+        guard didSignal, reason == nil,
               let resolved = listener.port?.rawValue, resolved != 0 else {
             listener.cancel()
             throw DemoPlaybackError.unavailablePort(reason: reason)
@@ -309,6 +332,15 @@ final class LoopbackAssetServer {
         lock.lock()
         self.listener = listener
         port = resolved
+        lock.unlock()
+    }
+
+    private func clearIfCurrent(_ target: NWListener) {
+        lock.lock()
+        if listener === target {
+            listener = nil
+            port = 0
+        }
         lock.unlock()
     }
 
@@ -402,21 +434,28 @@ final class LoopbackAssetServer {
         var header = "HTTP/1.1 \(status)\r\n"
         header += "Access-Control-Allow-Origin: \(DemoPlaybackHandoff.playerOrigin)\r\n"
         header += "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+        header += "Access-Control-Allow-Private-Network: true\r\n"
         header += "Cache-Control: no-store\r\n"
         header += "X-Content-Type-Options: nosniff\r\n"
         if let contentType {
             header += "Content-Type: \(contentType)\r\n"
         }
-        header += "Content-Length: \(contentLength ?? body?.count ?? 0)\r\n"
+        if !status.hasPrefix("204") {
+            header += "Content-Length: \(contentLength ?? body?.count ?? 0)\r\n"
+        }
         header += "Connection: close\r\n\r\n"
 
-        var response = Data(header.utf8)
-        if let body {
-            response.append(body)
+        let headerData = Data(header.utf8)
+        if let body, !body.isEmpty {
+            connection.send(content: headerData, completion: .idempotent)
+            connection.send(content: body, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+        } else {
+            connection.send(content: headerData, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
         }
-        connection.send(content: response, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
     }
 
     private static func headerTerminator(in data: Data) -> Int? {

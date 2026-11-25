@@ -19,8 +19,8 @@ internal static class PreviewImageFactory
                     using (var stream = new MemoryStream(encodedImage, writable: false))
                     {
                         bitmap = preview.ImageWidth >= preview.ImageHeight
-                            ? Bitmap.DecodeToWidth(stream, Math.Min(preview.ImageWidth, maximumDimension), BitmapInterpolationMode.HighQuality)
-                            : Bitmap.DecodeToHeight(stream, Math.Min(preview.ImageHeight, maximumDimension), BitmapInterpolationMode.HighQuality);
+                            ? Bitmap.DecodeToWidth(stream, Math.Max(1, Math.Min(preview.ImageWidth, maximumDimension)), BitmapInterpolationMode.HighQuality)
+                            : Bitmap.DecodeToHeight(stream, Math.Max(1, Math.Min(preview.ImageHeight, maximumDimension)), BitmapInterpolationMode.HighQuality);
                     }
                     return true;
                 case ArchivePreviewKind.Bitmap when preview.Bitmap is { } previewBitmap:
@@ -45,16 +45,24 @@ internal static class PreviewImageFactory
             new Vector(96, 96),
             PixelFormats.Bgra8888,
             AlphaFormat.Unpremul);
-        using (var framebuffer = source.Lock())
+        try
         {
-            for (var row = 0; row < preview.Height; row++)
+            using (var framebuffer = source.Lock())
             {
-                Marshal.Copy(
-                    preview.BgraPixels,
-                    row * preview.Stride,
-                    IntPtr.Add(framebuffer.Address, row * framebuffer.RowBytes),
-                    preview.Stride);
+                for (var row = 0; row < preview.Height; row++)
+                {
+                    Marshal.Copy(
+                        preview.BgraPixels,
+                        row * preview.Stride,
+                        IntPtr.Add(framebuffer.Address, row * framebuffer.RowBytes),
+                        preview.Stride);
+                }
             }
+        }
+        catch
+        {
+            source.Dispose();
+            throw;
         }
 
         var largestDimension = Math.Max(preview.Width, preview.Height);

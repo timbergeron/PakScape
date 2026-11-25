@@ -36,7 +36,8 @@ public static class WadTextureExtractor
             var diskSize = ReadInt32(data, entry + 4);
             var type = data[entry + 12];
             var compression = data[entry + 13];
-            if (type != (byte)'D' || compression != 0 || lumpOffset < 0 || diskSize < 40 ||
+            var isMipTexture = type == (byte)'D' || (isWad3 && type == (byte)'C');
+            if (!isMipTexture || compression != 0 || lumpOffset < 0 || diskSize < 40 ||
                 !HasRange(data, lumpOffset, diskSize))
             {
                 continue;
@@ -45,8 +46,9 @@ public static class WadTextureExtractor
             var width = ReadInt32(data, lumpOffset + 16);
             var height = ReadInt32(data, lumpOffset + 20);
             var pixelOffset = ReadInt32(data, lumpOffset + 24);
-            if (!IsSafeImageSize(width, height) || pixelOffset < 40 ||
-                !HasRangeWithinLump(lumpOffset, diskSize, lumpOffset + pixelOffset, width * height))
+            var pixelStart = (long)lumpOffset + pixelOffset;
+            if (!IsSafeImageSize(width, height) || pixelOffset < 40 || pixelStart > int.MaxValue ||
+                !HasRangeWithinLump(lumpOffset, diskSize, (int)pixelStart, width * height))
             {
                 continue;
             }
@@ -64,12 +66,22 @@ public static class WadTextureExtractor
                 continue;
             }
 
+            var hasAlphaKey = isWad3 && name.StartsWith('{');
             var pixels = new byte[checked(width * height * 4)];
-            var source = lumpOffset + pixelOffset;
+            var source = (int)pixelStart;
             for (var pixel = 0; pixel < width * height; pixel++)
             {
-                var paletteOffset = data[source + pixel] * 3;
+                var paletteIndex = data[source + pixel];
                 var destination = pixel * 4;
+                if (hasAlphaKey && paletteIndex == 255)
+                {
+                    pixels[destination] = 0;
+                    pixels[destination + 1] = 0;
+                    pixels[destination + 2] = 0;
+                    pixels[destination + 3] = 0;
+                    continue;
+                }
+                var paletteOffset = paletteIndex * 3;
                 pixels[destination] = palette[paletteOffset];
                 pixels[destination + 1] = palette[paletteOffset + 1];
                 pixels[destination + 2] = palette[paletteOffset + 2];
@@ -88,6 +100,10 @@ public static class WadTextureExtractor
         int height)
     {
         var lastMipOffset = ReadInt32(data, lumpOffset + 36);
+        if (lastMipOffset < 40)
+        {
+            return [];
+        }
         var countOffset = (long)lumpOffset + lastMipOffset + (long)width * height / 64;
         if (countOffset < 0 || countOffset > int.MaxValue ||
             !HasRangeWithinLump(lumpOffset, diskSize, (int)countOffset, 2))

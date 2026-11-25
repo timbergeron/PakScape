@@ -97,7 +97,7 @@ internal sealed class SkyboxPreviewControl : Image, IDisposable
 
     private void QueueRender()
     {
-        if (_renderQueued)
+        if (_renderQueued || _isDisposed)
         {
             return;
         }
@@ -105,12 +105,19 @@ internal sealed class SkyboxPreviewControl : Image, IDisposable
         Dispatcher.UIThread.Post(() =>
         {
             _renderQueued = false;
-            RenderSkybox();
+            if (!_isDisposed)
+            {
+                RenderSkybox();
+            }
         }, DispatcherPriority.Render);
     }
 
     private void RenderSkybox()
     {
+        if (_isDisposed)
+        {
+            return;
+        }
         var width = Math.Clamp((int)Math.Ceiling(Bounds.Width), 1, MaximumRenderWidth);
         var height = Math.Clamp((int)Math.Ceiling(Bounds.Height), 1, MaximumRenderHeight);
         if (Bounds.Width < 1 || Bounds.Height < 1)
@@ -191,7 +198,10 @@ internal sealed class SkyboxPreviewControl : Image, IDisposable
         var x = Math.Clamp((int)((u + 1) * 0.5 * texture.Width), 0, texture.Width - 1);
         var y = Math.Clamp((int)((v + 1) * 0.5 * texture.Height), 0, texture.Height - 1);
         var source = (y * texture.Width + x) * 4;
-        Array.Copy(texture.Pixels, source, output, offset, 4);
+        output[offset] = texture.Pixels[source];
+        output[offset + 1] = texture.Pixels[source + 1];
+        output[offset + 2] = texture.Pixels[source + 2];
+        output[offset + 3] = texture.Pixels[source + 3];
     }
 
     private static Dictionary<SkyboxFaceSet.Face, FaceTexture> DecodeFaces(

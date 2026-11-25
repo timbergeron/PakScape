@@ -61,92 +61,96 @@ public partial class PreviewWindow : Window
     private void ShowCurrentPreview()
     {
         _isShowingPreview = true;
-        ResetContent();
-        if (_showSkybox)
-        {
-            ShowSkybox();
-            _isShowingPreview = false;
-            return;
-        }
-
-        ArchivePreview preview;
         try
         {
-            preview = ArchivePreviewBuilder.Build(
-                _nodes[_index],
-                bspOptions: CurrentBspOptions());
-        }
-        catch (Exception exception)
-        {
-            preview = new ArchivePreview(
-                _nodes[_index].Name,
-                "Preview unavailable",
-                0,
-                ArchivePreviewKind.Metadata,
-                Message: exception.Message);
-        }
+            ResetContent();
+            if (_showSkybox)
+            {
+                ShowSkybox();
+                return;
+            }
 
-        Title = $"{preview.Title} — Quick Preview";
-        _activePreview = preview;
-        TitleText.Text = preview.Title;
-        SubtitleText.Text = $"{preview.TypeDescription} • {ArchivePreviewBuilder.FormatSize(preview.Size)}";
-        var metadata = ArchiveMetadataInspector.Inspect(_nodes[_index]);
-        if (!string.IsNullOrWhiteSpace(metadata.Summary))
-        {
-            SubtitleText.Text += $" • {metadata.Summary}";
-        }
-        PositionText.Text = _nodes.Count == 1 ? "1 of 1" : $"{_index + 1:N0} of {_nodes.Count:N0}";
-        PreviousButton.IsEnabled = _nodes.Count > 1;
-        NextButton.IsEnabled = _nodes.Count > 1;
-        ViewSkyboxButton.Visibility =
-            SkyboxFaceSet.Find(_nodes[_index]) is not null
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            ArchivePreview preview;
+            try
+            {
+                preview = ArchivePreviewBuilder.Build(
+                    _nodes[_index],
+                    bspOptions: CurrentBspOptions());
+            }
+            catch (Exception exception)
+            {
+                preview = new ArchivePreview(
+                    _nodes[_index].Name,
+                    "Preview unavailable",
+                    0,
+                    ArchivePreviewKind.Metadata,
+                    Message: exception.Message);
+            }
 
-        if (TryShowWadGallery())
+            Title = $"{preview.Title} — Quick Preview";
+            _activePreview = preview;
+            TitleText.Text = preview.Title;
+            SubtitleText.Text = $"{preview.TypeDescription} • {ArchivePreviewBuilder.FormatSize(preview.Size)}";
+            var metadata = ArchiveMetadataInspector.Inspect(_nodes[_index]);
+            if (!string.IsNullOrWhiteSpace(metadata.Summary))
+            {
+                SubtitleText.Text += $" • {metadata.Summary}";
+            }
+            PositionText.Text = _nodes.Count == 1 ? "1 of 1" : $"{_index + 1:N0} of {_nodes.Count:N0}";
+            PreviousButton.IsEnabled = _nodes.Count > 1;
+            NextButton.IsEnabled = _nodes.Count > 1;
+            ViewSkyboxButton.Visibility =
+                SkyboxFaceSet.Find(_nodes[_index]) is not null
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            if (TryShowWadGallery())
+            {
+                return;
+            }
+
+            switch (preview.Kind)
+            {
+                case ArchivePreviewKind.Text:
+                    TextPreview.Text = preview.Text ?? string.Empty;
+                    TextPreview.Visibility = Visibility.Visible;
+                    if (!string.IsNullOrWhiteSpace(preview.Message))
+                    {
+                        SubtitleText.Text += $" • {preview.Message}";
+                    }
+                    break;
+                case ArchivePreviewKind.Audio:
+                    ShowAudio(preview);
+                    break;
+                case ArchivePreviewKind.Model when preview.Model is { } model:
+                    ShowModel(preview, model);
+                    break;
+                case ArchivePreviewKind.EncodedImage:
+                case ArchivePreviewKind.Bitmap:
+                    if (PreviewImageFactory.TryCreate(
+                            preview,
+                            EncodedImageInspector.MaximumRenderedDimension,
+                            out var previewImage))
+                    {
+                        ImagePreview.Source = previewImage;
+                        ImagePanel.Visibility = Visibility.Visible;
+                        BspMarkerOptionsPanel.Visibility =
+                            IsBspLevelPreview(preview) ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                    else
+                    {
+                        ShowMetadata(preview with { Message = "The native image decoder could not read this file." });
+                    }
+                    break;
+                default:
+                    ShowMetadata(preview);
+                    break;
+            }
+        }
+        finally
         {
             _isShowingPreview = false;
-            return;
         }
-
-        switch (preview.Kind)
-        {
-            case ArchivePreviewKind.Text:
-                TextPreview.Text = preview.Text ?? string.Empty;
-                TextPreview.Visibility = Visibility.Visible;
-                if (!string.IsNullOrWhiteSpace(preview.Message))
-                {
-                    SubtitleText.Text += $" • {preview.Message}";
-                }
-                break;
-            case ArchivePreviewKind.Audio:
-                ShowAudio(preview);
-                break;
-            case ArchivePreviewKind.Model when preview.Model is { } model:
-                ShowModel(preview, model);
-                break;
-            case ArchivePreviewKind.EncodedImage:
-            case ArchivePreviewKind.Bitmap:
-                if (PreviewImageFactory.TryCreate(
-                        preview,
-                        EncodedImageInspector.MaximumRenderedDimension,
-                        out var previewImage))
-                {
-                    ImagePreview.Source = previewImage;
-                    ImagePanel.Visibility = Visibility.Visible;
-                    BspMarkerOptionsPanel.Visibility =
-                        IsBspLevelPreview(preview) ? Visibility.Visible : Visibility.Collapsed;
-                }
-                else
-                {
-                    ShowMetadata(preview with { Message = "The native image decoder could not read this file." });
-                }
-                break;
-            default:
-                ShowMetadata(preview);
-                break;
-        }
-        _isShowingPreview = false;
     }
 
     /// <summary>Shows every WAD entry as a named tile instead of a single contact sheet.</summary>
@@ -439,13 +443,13 @@ public partial class PreviewWindow : Window
                 Close();
                 e.Handled = true;
                 break;
-            case Key.Left when _nodes.Count > 1:
-            case Key.Up when _nodes.Count > 1:
+            case Key.Left when !_showSkybox && !TextPreview.IsKeyboardFocusWithin && _nodes.Count > 1:
+            case Key.Up when !_showSkybox && !TextPreview.IsKeyboardFocusWithin && _nodes.Count > 1:
                 Move(-1);
                 e.Handled = true;
                 break;
-            case Key.Right when _nodes.Count > 1:
-            case Key.Down when _nodes.Count > 1:
+            case Key.Right when !_showSkybox && !TextPreview.IsKeyboardFocusWithin && _nodes.Count > 1:
+            case Key.Down when !_showSkybox && !TextPreview.IsKeyboardFocusWithin && _nodes.Count > 1:
                 Move(1);
                 e.Handled = true;
                 break;

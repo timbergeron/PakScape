@@ -185,10 +185,20 @@ enum PakTreeMutation {
     static func validatedMovePlacements(
         for ids: Set<PakNode.ID>, in root: PakNode, to destination: PakNode
     ) throws -> [PakNodePlacement] {
-        let sources = placements(for: ids, in: root)
-        guard sources.count == ids.count else {
+        var foundIDs: Set<PakNode.ID> = []
+        var pending = [root]
+        while let node = pending.popLast() {
+            if ids.contains(node.id) {
+                foundIDs.insert(node.id)
+            }
+            if let children = node.children {
+                pending.append(contentsOf: children)
+            }
+        }
+        guard foundIDs.count == ids.count else {
             throw PakError.unknown("One or more selected items are no longer in this archive.")
         }
+        let sources = placements(for: ids, in: root)
         guard destination.isFolder, let destinationDepth = depth(of: destination, in: root) else {
             throw PakError.unknown("The destination folder is no longer in this archive.")
         }
@@ -1074,6 +1084,7 @@ struct PakLoader {
     // Build a folder/file tree from flat entry list
     private static func buildTree(from entries: [PakEntry]) -> PakNode {
         let root = PakNode(name: "/")
+        var folderMaps: [ObjectIdentifier: [String: PakNode]] = [:]
 
         for entry in entries {
             let parts = entry.name.split(separator: "/").map(String.init)
@@ -1090,13 +1101,14 @@ struct PakLoader {
                     current.children?.append(fileNode)
                 } else {
                     // Folder node
-                    if let existingFolder = current.children?.first(where: {
-                        $0.isFolder && $0.name.caseInsensitiveCompare(part) == .orderedSame
-                    }) {
+                    let key = part.lowercased()
+                    let currentID = ObjectIdentifier(current)
+                    if let existingFolder = folderMaps[currentID]?[key] {
                         current = existingFolder
                     } else {
                         let newFolder = PakNode(name: part)
                         current.children?.append(newFolder)
+                        folderMaps[currentID, default: [:]][key] = newFolder
                         current = newFolder
                     }
                 }
@@ -1163,11 +1175,6 @@ struct PakLoader {
         try buildTree(from: tempDir, into: root, budget: &budget, depth: 1)
         sortNodeRecursively(root)
         return PakFile(name: name, data: Data(), entries: [], root: root)
-    }
-
-    static func buildTree(from directory: URL, into parent: PakNode) throws {
-        var budget = PakImportBudget()
-        try buildTree(from: directory, into: parent, budget: &budget, depth: 1)
     }
 
     static func buildTree(
@@ -1246,7 +1253,9 @@ struct PakLoader {
         if let trailing = try handle.read(upToCount: 1), !trailing.isEmpty {
             throw PakError.unknown("'\(url.lastPathComponent)' changed size while it was being imported.")
         }
-        let finalValues = try url.resourceValues(forKeys: resourceKeys)
+        var refreshedURL = url
+        refreshedURL.removeAllCachedResourceValues()
+        let finalValues = try refreshedURL.resourceValues(forKeys: resourceKeys)
         guard finalValues.isRegularFile == true,
               finalValues.isSymbolicLink != true,
               finalValues.fileSize == data.count,

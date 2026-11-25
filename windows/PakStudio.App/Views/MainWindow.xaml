@@ -717,19 +717,19 @@
                 <Separator />
                 <MenuItem Header="_Large Icons"
                           Command="{Binding ShowLargeIconsCommand}"
-                          IsCheckable="True"
+                          IsCheckable="False"
                           IsChecked="{Binding ActiveViewMode, Mode=OneWay, Converter={StaticResource ArchiveViewModeEqualsConverter}, ConverterParameter=LargeIcons}" />
                 <MenuItem Header="_Small Icons"
                           Command="{Binding ShowSmallIconsCommand}"
-                          IsCheckable="True"
+                          IsCheckable="False"
                           IsChecked="{Binding ActiveViewMode, Mode=OneWay, Converter={StaticResource ArchiveViewModeEqualsConverter}, ConverterParameter=SmallIcons}" />
                 <MenuItem Header="_List"
                           Command="{Binding ShowListCommand}"
-                          IsCheckable="True"
+                          IsCheckable="False"
                           IsChecked="{Binding ActiveViewMode, Mode=OneWay, Converter={StaticResource ArchiveViewModeEqualsConverter}, ConverterParameter=List}" />
                 <MenuItem Header="_Details"
                           Command="{Binding ShowDetailsCommand}"
-                          IsCheckable="True"
+                          IsCheckable="False"
                           IsChecked="{Binding ActiveViewMode, Mode=OneWay, Converter={StaticResource ArchiveViewModeEqualsConverter}, ConverterParameter=Details}" />
                 <Separator />
                 <MenuItem Header="Zoom _In"

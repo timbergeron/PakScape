@@ -286,7 +286,7 @@ final class QuakeModelViewer {
 
         let width = cgImage.width
         let height = cgImage.height
-        guard width > 0, height > 0, width <= 8192, height <= 8192 else { return nil }
+        guard PakPreviewLimits.isSafe(width: width, height: height) else { return nil }
 
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let success = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -304,8 +304,19 @@ final class QuakeModelViewer {
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
+        guard success else { return nil }
 
-        return success ? (pixels, width, height) : nil
+        // pkm_model_set_texture expects straight (unpremultiplied) RGBA8 pixels.
+        for offset in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = pixels[offset + 3]
+            if alpha > 0 && alpha < 255 {
+                let a = Int(alpha)
+                pixels[offset] = UInt8(min(255, (Int(pixels[offset]) * 255 + a / 2) / a))
+                pixels[offset + 1] = UInt8(min(255, (Int(pixels[offset + 1]) * 255 + a / 2) / a))
+                pixels[offset + 2] = UInt8(min(255, (Int(pixels[offset + 2]) * 255 + a / 2) / a))
+            }
+        }
+        return (pixels, width, height)
     }
 
     var format: QuakeModelFormat {
@@ -507,16 +518,27 @@ final class QuakeModelViewer {
                 stride: width * 4
             )
         }
-        guard rendered else { return nil }
-
-        var rgba = [UInt8](repeating: 0, count: pixels.count)
-        for offset in stride(from: 0, to: pixels.count, by: 4) {
-            rgba[offset] = pixels[offset + 2]
-            rgba[offset + 1] = pixels[offset + 1]
-            rgba[offset + 2] = pixels[offset]
-            rgba[offset + 3] = pixels[offset + 3]
+        guard rendered,
+              let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cgImage = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(
+                    rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                        | CGImageAlphaInfo.premultipliedFirst.rawValue
+                ),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ) else {
+            return nil
         }
-        return Self.image(rgba: rgba, width: width, height: height)
+        return NSImage(cgImage: cgImage, size: NSSize(width: width, height: height))
     }
 
     func renderOpenGL(width: Int, height: Int) -> Bool {

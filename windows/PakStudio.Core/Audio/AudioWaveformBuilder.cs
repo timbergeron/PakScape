@@ -24,8 +24,8 @@ public static class AudioWaveformBuilder
         var sampleLength = Math.Max(1, data.Length - offset);
         for (var bar = 0; bar < barCount; bar++)
         {
-            var start = offset + (bar * sampleLength / barCount);
-            var end = offset + ((bar + 1) * sampleLength / barCount);
+            var start = offset + (int)((long)bar * sampleLength / barCount);
+            var end = offset + (int)((long)(bar + 1) * sampleLength / barCount);
             end = Math.Max(start + 1, end);
 
             double total = 0;

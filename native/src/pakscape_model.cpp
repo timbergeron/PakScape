@@ -563,6 +563,11 @@ bool parseMdl(const Reader &reader, pkm_model &model, std::string &error) {
                 vertex.position.x = static_cast<float>(packed[0]) * scale.x + translate.x;
                 vertex.position.y = static_cast<float>(packed[1]) * scale.y + translate.y;
                 vertex.position.z = static_cast<float>(packed[2]) * scale.z + translate.z;
+                if (!std::isfinite(vertex.position.x) || !std::isfinite(vertex.position.y) ||
+                    !std::isfinite(vertex.position.z)) {
+                    error = "The model contains non-finite vertex coordinates.";
+                    return false;
+                }
 
                 float coordinateS = static_cast<float>(s);
                 if (facesFront == 0 && onSeam != 0) {
@@ -618,6 +623,10 @@ bool parseMdl(const Reader &reader, pkm_model &model, std::string &error) {
         }
 
         for (int pose = 0; pose < poseCount; pose++) {
+            if (model.animationFrames.size() >= static_cast<size_t>(kMaxFrames)) {
+                error = "The model holds more animation frames than the viewer can decode.";
+                return false;
+            }
             if (!reader.has(cursor, 24)) {
                 error = "The model frames are truncated.";
                 return false;
@@ -648,7 +657,6 @@ bool parseMdl(const Reader &reader, pkm_model &model, std::string &error) {
         error = "The model holds no animation frames.";
         return false;
     }
-    model.surfaces = model.animationFrames.front();
     model.format = PKM_FORMAT_MDL;
     model.frameCount = static_cast<int>(model.animationFrames.size());
     model.skinCount = static_cast<int>(model.textures.size());
@@ -772,8 +780,10 @@ bool parseMd3(const Reader &reader, pkm_model &model, std::string &error) {
 
         /* Shaders name a texture the host resolves against the archive. */
         std::string shaderName;
-        if (shaderCount > 0) {
-            reader.name(cursor + static_cast<size_t>(shaderOffset), 64, shaderName);
+        if (shaderCount > 0 &&
+            !reader.name(cursor + static_cast<size_t>(shaderOffset), 64, shaderName)) {
+            error = "The model shader table is truncated.";
+            return false;
         }
         surface.texture = static_cast<int>(model.requestNames.size());
         model.requestSurfaces.push_back(surface.name);
@@ -834,7 +844,6 @@ bool parseMd3(const Reader &reader, pkm_model &model, std::string &error) {
         error = "The model holds no animation frames.";
         return false;
     }
-    model.surfaces = model.animationFrames.front();
     model.format = PKM_FORMAT_MD3;
     model.frameCount = frameCount;
     model.skinCount = 0;
@@ -1046,7 +1055,12 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
         Surface surface;
         surface.name = "mesh" + std::to_string(mesh);
 
-        while (tokenizer.next(token) && token != "}") {
+        bool closed = false;
+        while (tokenizer.next(token)) {
+            if (token == "}") {
+                closed = true;
+                break;
+            }
             if (token == "shader") {
                 if (!tokenizer.next(shaderName)) {
                     error = "The mesh shader is malformed.";
@@ -1072,7 +1086,9 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
                         error = "The mesh vertices are malformed.";
                         return false;
                     }
-                    if (vertexIndex < 0 || vertexIndex >= count) {
+                    if (vertexIndex < 0 || vertexIndex >= count || firstWeight < 0 ||
+                        firstWeight > kMaxWeights || weightCount < 0 ||
+                        weightCount > kMaxWeights) {
                         error = "The mesh references a vertex outside its own list.";
                         return false;
                     }
@@ -1103,6 +1119,10 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
                         return false;
                     }
                     for (int corner = 0; corner < 3; corner++) {
+                        if (corners[corner] < 0 || corners[corner] > kMaxVertices) {
+                            error = "The mesh references a vertex outside its own list.";
+                            return false;
+                        }
                         surface.indices[static_cast<size_t>(triangleIndex) * 3 +
                                         static_cast<size_t>(corner)] =
                             static_cast<int>(corners[corner]);
@@ -1138,6 +1158,10 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
                 }
             }
         }
+        if (!closed) {
+            error = "The mesh section is truncated.";
+            return false;
+        }
 
         if (vertices.empty() || surface.indices.empty()) {
             error = "The mesh contains no geometry.";
@@ -1152,12 +1176,19 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
         }
 
         /* Bake the bind pose: every vertex is a weighted blend of joint spaces. */
+        constexpr long long kMaxWeightEvaluations = 16'000'000;
+        long long totalWeightEvaluations = 0;
         surface.vertices.resize(vertices.size());
         for (size_t index = 0; index < vertices.size(); index++) {
             const Md5Vertex &source = vertices[index];
+            totalWeightEvaluations += source.weightCount;
+            if (totalWeightEvaluations > kMaxWeightEvaluations) {
+                error = "The mesh describes an unsupported number of vertex weights.";
+                return false;
+            }
             Vec3 position;
             for (int offset = 0; offset < source.weightCount; offset++) {
-                const long weightIndex = static_cast<long>(source.firstWeight) + offset;
+                const long long weightIndex = static_cast<long long>(source.firstWeight) + offset;
                 if (weightIndex < 0 || static_cast<size_t>(weightIndex) >= weights.size()) {
                     error = "The mesh references a weight outside the file.";
                     return false;
@@ -1166,6 +1197,11 @@ bool parseMd5(const Reader &reader, pkm_model &model, std::string &error) {
                 const Joint &joint = joints[static_cast<size_t>(weight.joint)];
                 const Vec3 rotated = rotateByJoint(joint, weight.position) + joint.position;
                 position = position + rotated * weight.bias;
+            }
+            if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
+                !std::isfinite(position.z)) {
+                error = "The mesh contains non-finite vertex coordinates.";
+                return false;
             }
             surface.vertices[index].position = position;
             surface.vertices[index].u = source.u;
@@ -1259,10 +1295,18 @@ bool iqmLocalTransform(const float (&channels)[kIqmChannels], IqmTransform &tran
         }
         // Undo rotation first, then undo the local scale.
         const Vec3 inverseScale{1.0f / sx, 1.0f / sy, 1.0f / sz};
+        if (!std::isfinite(inverseScale.x) || !std::isfinite(inverseScale.y) ||
+            !std::isfinite(inverseScale.z)) {
+            return false;
+        }
         inverse->axes[0] = {x.x * inverseScale.x, y.x * inverseScale.y, z.x * inverseScale.z};
         inverse->axes[1] = {x.y * inverseScale.x, y.y * inverseScale.y, z.y * inverseScale.z};
         inverse->axes[2] = {x.z * inverseScale.x, y.z * inverseScale.y, z.z * inverseScale.z};
         inverse->origin = inverse->direction(transform.origin) * -1.0f;
+        if (!std::isfinite(inverse->origin.x) || !std::isfinite(inverse->origin.y) ||
+            !std::isfinite(inverse->origin.z)) {
+            return false;
+        }
     }
     return true;
 }
@@ -1379,6 +1423,10 @@ bool decodeIqmAnimation(const Reader &reader, int jointCount, int joints, int po
                 }
             }
         }
+    }
+    if (!model.animationFrames.empty()) {
+        model.surfaces.clear();
+        model.surfaces.shrink_to_fit();
     }
     return true;
 }
@@ -1680,9 +1728,9 @@ bool parseIqm(const Reader &file, pkm_model &model, std::string &error) {
  */
 Surface makeSpriteQuad(int textureIndex, int originX, int originY, int width, int height) {
     const float left = static_cast<float>(originX);
-    const float right = static_cast<float>(originX + width);
+    const float right = static_cast<float>(originX) + static_cast<float>(width);
     const float up = static_cast<float>(originY);
-    const float down = static_cast<float>(originY - height);
+    const float down = static_cast<float>(originY) - static_cast<float>(height);
 
     struct Corner {
         float y;
@@ -1802,6 +1850,10 @@ bool parseSpr(const Reader &reader, pkm_model &model, std::string &error) {
         cursor += 4;
 
         if (frameType == 0) {  // SPR_SINGLE
+            if (model.spriteFrames.size() >= static_cast<size_t>(kMaxFrames)) {
+                error = "The sprite holds more frames than the viewer can decode.";
+                return false;
+            }
             if (!readFrame(kDefaultSpriteInterval)) {
                 return false;
             }
@@ -2020,10 +2072,12 @@ bool parseBsp(const Reader &reader, pkm_model &model, std::string &error) {
     std::vector<int> miptexHeight(static_cast<size_t>(miptexCount), 0);
     long long texturePixels = 0;
 
+    const size_t textureLumpEnd = textureLump.offset + textureLump.size;
     for (int index = 0; index < miptexCount; index++) {
+        const size_t entryOffset = textureLump.offset + 4 + static_cast<size_t>(index) * 4;
         int relative = 0;
-        if (!reader.int32(textureLump.offset + 4 + static_cast<size_t>(index) * 4, relative) ||
-            relative < 0) {
+        if (entryOffset + 4 > textureLumpEnd || !reader.int32(entryOffset, relative) ||
+            relative < 0 || static_cast<size_t>(relative) > textureLump.size) {
             continue;
         }
 
@@ -2032,14 +2086,20 @@ bool parseBsp(const Reader &reader, pkm_model &model, std::string &error) {
         int width = 0;
         int height = 0;
         int pixelOffset = 0;
-        if (!reader.name(base, 16, name) || !reader.int32(base + 16, width) ||
-            !reader.int32(base + 20, height) || !reader.int32(base + 24, pixelOffset) ||
-            width <= 0 || height <= 0 || width > kMaxTextureDimension ||
-            height > kMaxTextureDimension || pixelOffset <= 0) {
+        if (base + 40 > textureLumpEnd || !reader.name(base, 16, name) ||
+            !reader.int32(base + 16, width) || !reader.int32(base + 20, height) ||
+            !reader.int32(base + 24, pixelOffset) || width <= 0 || height <= 0 ||
+            width > kMaxTextureDimension || height > kMaxTextureDimension || pixelOffset <= 0) {
             continue;
         }
 
-        texturePixels += static_cast<long long>(width) * static_cast<long long>(height);
+        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+        if (static_cast<size_t>(pixelOffset) > textureLumpEnd - base ||
+            pixelCount > textureLumpEnd - base - static_cast<size_t>(pixelOffset)) {
+            continue;
+        }
+
+        texturePixels += static_cast<long long>(pixelCount);
         if (texturePixels > kMaxBspTexturePixels) {
             error = "The brush model holds more texture data than the viewer can decode.";
             return false;
@@ -2167,7 +2227,9 @@ bool parseBsp(const Reader &reader, pkm_model &model, std::string &error) {
             }
 
             /* A negative surfedge walks its edge backwards, which orders the loop. */
-            const size_t edgeIndex = static_cast<size_t>(surfedge < 0 ? -surfedge : surfedge);
+            const size_t edgeIndex = surfedge < 0
+                                         ? static_cast<size_t>(-static_cast<long long>(surfedge))
+                                         : static_cast<size_t>(surfedge);
             if (edgeIndex >= edgeCount) {
                 complete = false;
                 break;
@@ -2199,6 +2261,10 @@ bool parseBsp(const Reader &reader, pkm_model &model, std::string &error) {
             vertex.v = (vertex.position.x * axes[1][0] + vertex.position.y * axes[1][1] +
                         vertex.position.z * axes[1][2] + axes[1][3]) /
                        textureHeight;
+            if (!std::isfinite(vertex.u) || !std::isfinite(vertex.v)) {
+                complete = false;
+                break;
+            }
             surface.vertices.push_back(vertex);
         }
 
@@ -2509,8 +2575,13 @@ Sample sampleTexture(const Texture &texture, float u, float v) {
         alpha = static_cast<float>(texture.rgba[offset + 3]) / 255.0f;
     };
 
-    const float x = u * static_cast<float>(texture.width);
-    const float y = v * static_cast<float>(texture.height);
+    if (!std::isfinite(u) || !std::isfinite(v)) {
+        return sample;
+    }
+    const float wrappedU = u - std::floor(u);
+    const float wrappedV = v - std::floor(v);
+    const float x = wrappedU * static_cast<float>(texture.width);
+    const float y = wrappedV * static_cast<float>(texture.height);
 
     if (!texture.smooth) {
         fetch(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), sample.color,
@@ -2627,10 +2698,26 @@ public:
          */
         const float bias = std::fabs(area) * 1e-6f;
 
-        const int minX = std::max(0, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
-        const int maxX = std::min(width_ - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
-        const int minY = std::max(rowBegin_, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
-        const int maxY = std::min(rowEnd_ - 1, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
+        const float minXf = std::min({a.x, b.x, c.x});
+        const float maxXf = std::max({a.x, b.x, c.x});
+        const float minYf = std::min({a.y, b.y, c.y});
+        const float maxYf = std::max({a.y, b.y, c.y});
+        if (!std::isfinite(minXf) || !std::isfinite(maxXf) ||
+            !std::isfinite(minYf) || !std::isfinite(maxYf)) {
+            return;
+        }
+        if (maxXf < 0.0f || minXf > static_cast<float>(width_ - 1) ||
+            maxYf < static_cast<float>(rowBegin_) || minYf > static_cast<float>(rowEnd_ - 1)) {
+            return;
+        }
+        const int minX = static_cast<int>(
+            std::floor(clampf(minXf, 0.0f, static_cast<float>(width_ - 1))));
+        const int maxX = static_cast<int>(
+            std::ceil(clampf(maxXf, 0.0f, static_cast<float>(width_ - 1))));
+        const int minY = static_cast<int>(std::floor(
+            clampf(minYf, static_cast<float>(rowBegin_), static_cast<float>(rowEnd_ - 1))));
+        const int maxY = static_cast<int>(std::ceil(
+            clampf(maxYf, static_cast<float>(rowBegin_), static_cast<float>(rowEnd_ - 1))));
 
         for (int y = minY; y <= maxY; y++) {
             for (int x = minX; x <= maxX; x++) {
@@ -2813,11 +2900,15 @@ int copyName(const std::string &value, char *name, size_t name_size) {
 extern "C" {
 
 int pkm_supports_extension(const char *extension) {
-    const std::string value = lowerExtension(extension);
-    return (value == "mdl" || value == "md3" || value == "md5mesh" || value == "md5" ||
-            value == "iqm" || value == "spr" || value == "spr32" || value == "bsp")
-               ? 1
-               : 0;
+    try {
+        const std::string value = lowerExtension(extension);
+        return (value == "mdl" || value == "md3" || value == "md5mesh" || value == "md5" ||
+                value == "iqm" || value == "spr" || value == "spr32" || value == "bsp")
+                   ? 1
+                   : 0;
+    } catch (...) {
+        return 0;
+    }
 }
 
 int pkm_bsp_is_brush_model(const void *bsp_data, size_t bsp_size) {
@@ -2950,14 +3041,15 @@ int pkm_model_set_texture(pkm_model *model, int index, const void *rgba_pixels, 
     }
 
     try {
+        const size_t byteCount =
+            static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+        std::vector<unsigned char> pixels(byteCount);
+        std::memcpy(pixels.data(), rgba_pixels, byteCount);
         Texture &texture = model->textures[static_cast<size_t>(index)];
+        texture.rgba = std::move(pixels);
         texture.width = width;
         texture.height = height;
         texture.smooth = true;
-        const size_t byteCount =
-            static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
-        texture.rgba.resize(byteCount);
-        std::memcpy(texture.rgba.data(), rgba_pixels, byteCount);
         model->textureGeneration++;
         return PKM_OK;
     } catch (const std::bad_alloc &) {
@@ -3249,6 +3341,9 @@ void pkm_view_reset(pkm_view *view) {
 int pkm_view_advance(pkm_view *view, double elapsed_seconds) {
     if (view == nullptr) {
         return 0;
+    }
+    if (!std::isfinite(elapsed_seconds)) {
+        return view->dirty ? 1 : 0;
     }
 
     const float dt = static_cast<float>(clampf(static_cast<float>(elapsed_seconds), 0.0f, 0.25f));
@@ -3572,7 +3667,8 @@ static void drawGlBackdrop(bool dark, int width, int height) {
 
     auto setColor = [&](float x, float y) {
         const Color color = backdrop(dark, x, y, width, height);
-        glColor3f(linearToSrgb(color.r), linearToSrgb(color.g), linearToSrgb(color.b));
+        glColor3f(clampf(color.r, 0.0f, 1.0f), clampf(color.g, 0.0f, 1.0f),
+                  clampf(color.b, 0.0f, 1.0f));
     };
 
     glDisable(GL_DEPTH_TEST);
@@ -3687,10 +3783,11 @@ int pkm_view_render_gl(pkm_view *view, int width, int height) {
         const float halfHeight = nearPlane * std::tan(kFieldOfView * 0.5f);
         const float halfWidth = halfHeight * aspect;
         const Vec3 eye = basis.eye;
+        /* OpenGL loads matrices in column-major order (rows are right, up, -forward). */
         const GLfloat modelView[] = {
-            basis.right.x, basis.right.y, basis.right.z, 0.0f,
-            basis.up.x, basis.up.y, basis.up.z, 0.0f,
-            -basis.forward.x, -basis.forward.y, -basis.forward.z, 0.0f,
+            basis.right.x, basis.up.x, -basis.forward.x, 0.0f,
+            basis.right.y, basis.up.y, -basis.forward.y, 0.0f,
+            basis.right.z, basis.up.z, -basis.forward.z, 0.0f,
             -dot(basis.right, eye), -dot(basis.up, eye), dot(basis.forward, eye), 1.0f,
         };
 
@@ -3714,13 +3811,13 @@ int pkm_view_render_gl(pkm_view *view, int width, int height) {
 
         const Lighting lighting = makeLighting(basis);
         const GLfloat keyDirection[] = {
-            -lighting.key.x, -lighting.key.y, -lighting.key.z, 0.0f,
+            lighting.key.x, lighting.key.y, lighting.key.z, 0.0f,
         };
         const GLfloat fillDirection[] = {
-            -lighting.fill.x, -lighting.fill.y, -lighting.fill.z, 0.0f,
+            lighting.fill.x, lighting.fill.y, lighting.fill.z, 0.0f,
         };
         const GLfloat rimDirection[] = {
-            -lighting.rim.x, -lighting.rim.y, -lighting.rim.z, 0.0f,
+            lighting.rim.x, lighting.rim.y, lighting.rim.z, 0.0f,
         };
         const GLfloat keyColour[] = {0.92f, 0.90f, 0.86f, 1.0f};
         const GLfloat fillColour[] = {0.34f, 0.35f, 0.40f, 1.0f};
@@ -3764,11 +3861,16 @@ int pkm_view_render_gl(pkm_view *view, int width, int height) {
 
             glBegin(GL_TRIANGLES);
             for (size_t index = 0; index + 2 < surface.indices.size(); index += 3) {
-                for (size_t corner = 0; corner < 3; corner++) {
-                    const int vertexIndex = surface.indices[index + corner];
-                    if (vertexIndex < 0 || static_cast<size_t>(vertexIndex) >= surface.vertices.size()) {
-                        continue;
-                    }
+                const int i0 = surface.indices[index];
+                const int i1 = surface.indices[index + 1];
+                const int i2 = surface.indices[index + 2];
+                if (i0 < 0 || static_cast<size_t>(i0) >= surface.vertices.size() ||
+                    i1 < 0 || static_cast<size_t>(i1) >= surface.vertices.size() ||
+                    i2 < 0 || static_cast<size_t>(i2) >= surface.vertices.size()) {
+                    continue;
+                }
+                const int corners[3] = {i0, i1, i2};
+                for (int vertexIndex : corners) {
                     const Vertex &vertex = surface.vertices[static_cast<size_t>(vertexIndex)];
                     glNormal3f(vertex.normal.x, vertex.normal.y, vertex.normal.z);
                     if (textured) {

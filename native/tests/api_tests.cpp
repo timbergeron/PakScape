@@ -86,6 +86,10 @@ int main() {
     assert(pka_player_duration(wave_player) < 0.11);
     assert(pka_player_seek(wave_player, 0.05) == PKA_OK);
     assert(pka_player_position(wave_player) > 0.04);
+    assert(pka_player_seek(wave_player, pka_player_duration(wave_player)) == PKA_OK);
+    assert(pka_player_is_finished(wave_player) == 1);
+    assert(pka_player_seek(wave_player, 0.0) == PKA_OK);
+    assert(pka_player_is_finished(wave_player) == 0);
     pka_player_destroy(wave_player);
     return 0;
 }

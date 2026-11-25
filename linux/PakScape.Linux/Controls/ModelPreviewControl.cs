@@ -191,19 +191,21 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         }
         _glSurface = glSurface;
 
-        Content = new Grid
+        var grid = new Grid
         {
             Background = Brushes.Transparent,
-            Children =
-            {
-                _usingOpenGl && _glSurface is not null ? _glSurface : _image,
-                _hint,
-                _skinImage,
-                skinControls,
-                resetButton,
-                animationControls,
-            },
         };
+        grid.Children.Add(_image);
+        if (_glSurface is not null)
+        {
+            grid.Children.Add(_glSurface);
+        }
+        grid.Children.Add(_hint);
+        grid.Children.Add(_skinImage);
+        grid.Children.Add(skinControls);
+        grid.Children.Add(resetButton);
+        grid.Children.Add(animationControls);
+        Content = grid;
         ContextMenu = CreateSkinContextMenu();
 
         Focusable = true;
@@ -318,14 +320,15 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         try
         {
             var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
-            var width = Math.Max(16, (int)Math.Round(Bounds.Width * scale));
-            var height = Math.Max(16, (int)Math.Round(Bounds.Height * scale));
+            if (!double.IsFinite(scale) || scale <= 0)
+            {
+                scale = 1.0;
+            }
+            var width = Math.Clamp((int)Math.Round(Bounds.Width * scale), 16, 4096);
+            var height = Math.Clamp((int)Math.Round(Bounds.Height * scale), 16, 4096);
             if (!_session.RenderOpenGl(width, height))
             {
-                _usingOpenGl = false;
-                _glSurface.IsVisible = false;
-                _image.IsVisible = true;
-                ResizeBuffer();
+                FallBackToSoftwareRenderer();
                 return;
             }
         }
@@ -333,11 +336,26 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
             exception is DllNotFoundException or EntryPointNotFoundException or
             PlatformNotSupportedException or InvalidOperationException)
         {
-            _usingOpenGl = false;
-            _glSurface.IsVisible = false;
+            FallBackToSoftwareRenderer();
+        }
+    }
+
+    private void FallBackToSoftwareRenderer()
+    {
+        _usingOpenGl = false;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            if (_glSurface is not null)
+            {
+                _glSurface.IsVisible = false;
+            }
             _image.IsVisible = true;
             ResizeBuffer();
-        }
+        });
     }
 
     internal void DeinitializeOpenGl() => _session.DeinitializeOpenGl();

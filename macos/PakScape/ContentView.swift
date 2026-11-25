@@ -33,11 +33,7 @@ struct ContentView: View {
     @StateObject private var model: PakViewModel
     @State private var selectedFileIDs: Set<PakNode.ID> = [] // Selection in the detail table (supports multi-select)
     @State private var detailViewStyle: DetailViewStyle = .list
-    @State private var renamingNodeID: PakNode.ID?
     @State private var sidebarDropTargetID: PakNode.ID?
-    @State private var renamingText: String = ""
-    @State private var renamingNode: PakNode?
-    @FocusState private var renamingFocus: PakNode.ID?
     @State private var window: NSWindow?
     @State private var iconZoomLevel: Int = 1
     @State private var searchText = ""
@@ -93,9 +89,8 @@ struct ContentView: View {
         }
         .onChange(of: model.selectionResetVersion) { _, _ in
             selectedFileIDs.removeAll()
-            cancelRenaming()
             if let root = model.pakFile?.root {
-                PakItemInfoPresenter.shared.closeWindows(missingFrom: root)
+                PakItemInfoPresenter.shared.closeWindows(missingFrom: root, for: model)
             }
         }
         .toolbar {
@@ -256,7 +251,7 @@ struct ContentView: View {
                     sidebarFolderRow(node, name: node.name)
                 }
             } else {
-                Text("Open a Quake .pak file (File → Open PAK…)")
+                Text("Open a Quake archive (File → Open…)")
                     .foregroundStyle(.secondary)
             }
         }
@@ -497,31 +492,6 @@ struct ContentView: View {
         updateSelection(ids: ids, in: folder)
     }
 
-    private func beginRenaming(_ node: PakNode) {
-        guard model.isEditable else { return }
-        select(node)
-        renamingNode = node
-        renamingNodeID = node.id
-        renamingText = node.name
-        renamingFocus = node.id
-    }
-
-    private func commitRename() {
-        guard let node = renamingNode else {
-            cancelRenaming()
-            return
-        }
-
-        model.rename(node: node, to: renamingText)
-        cancelRenaming()
-    }
-
-    private func cancelRenaming() {
-        renamingNode = nil
-        renamingNodeID = nil
-        renamingText = ""
-    }
-
     private func updateSelection(ids: Set<PakNode.ID>, in folder: PakNode?) {
         if selectedFileIDs != ids {
             selectedFileIDs = ids
@@ -553,150 +523,6 @@ struct ContentView: View {
         archiveSearchResults?.map(\.node) ?? (folder.children ?? []).sorted(using: sortOrder)
     }
 
-    private func handleIconSelection(for node: PakNode) {
-        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
-        if modifiers.contains(.command) {
-            select(node, toggle: true)
-        } else {
-            select(node)
-        }
-    }
-
-    @ViewBuilder
-    private func nameLabel(for node: PakNode, font: Font = .body, alignment: TextAlignment = .leading) -> some View {
-        if renamingNodeID == node.id {
-            TextField("Name", text: $renamingText)
-                .textFieldStyle(.plain)
-                .font(font)
-                .multilineTextAlignment(alignment)
-                .focused($renamingFocus, equals: node.id)
-                .onSubmit {
-                    commitRename()
-                }
-                .onAppear {
-                    DispatchQueue.main.async {
-                        renamingFocus = node.id
-                    }
-                }
-                .onExitCommand {
-                    cancelRenaming()
-                }
-        } else {
-            Text(node.name)
-                .font(font)
-                .multilineTextAlignment(alignment)
-                .onTapGesture {
-                    if selectedFileIDs.contains(node.id) {
-                        // Delay to mimic file system behavior and avoid conflict with double-click
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            if selectedFileIDs.contains(node.id) {
-                                beginRenaming(node)
-                            }
-                        }
-                    } else {
-                        select(node)
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder
-    private func contextMenuActions(for node: PakNode) -> some View {
-        Button("Add File(s)…") {
-            presentAddFilesPanel(target: node.isFolder ? node : model.currentFolder)
-        }
-        .disabled(!model.canAddFiles)
-
-        Button("New Folder") {
-            let parent = node.isFolder ? node : model.currentFolder
-            createFolder(at: parent)
-        }
-        .disabled(!model.canCreateFolder)
-        Button("Select") {
-            select(node)
-        }
-        Button("Quick Preview") {
-            if selectedFileIDs.contains(node.id) {
-                model.toggleQuickLook(for: model.selectedNodes)
-            } else {
-                select(node)
-                model.toggleQuickLook(for: [node])
-            }
-        }
-        if model.canPreviewSkybox(node) {
-            Button("View Skybox") {
-                model.showSkyboxPreview(for: node)
-            }
-        }
-        Button("Rename…") {
-            beginRenaming(node)
-        }
-        .disabled(!model.isEditable)
-        if node.isFolder {
-            Button("Open Folder") {
-                model.navigate(to: node)
-            }
-        }
-        if !node.isFolder {
-            Button("Export…") {
-                select(node)
-                model.exportSelectedFile()
-            }
-            if model.canPlayDemoInBrowser(node) {
-                Button("Play Demo in Browser…") {
-                    model.playDemoInBrowser(node)
-                }
-            }
-            if model.canSaveImageAs(node) {
-                Menu("Save As") {
-                    ForEach(PakImageFormat.allCases, id: \.rawValue) { format in
-                        Button(format.menuTitle) {
-                            model.saveImageAs(node, format: format)
-                        }
-                    }
-                }
-            }
-            if model.canSaveModelSkinAs(node) {
-                Menu("Save Model Skins As") {
-                    ForEach(PakImageFormat.allCases, id: \.rawValue) { format in
-                        Button(format.menuTitle) {
-                            model.saveModelSkinsAs(node, format: format)
-                        }
-                    }
-                }
-            }
-            if model.canSaveBspTexturesAs(node) {
-                Menu("Save BSP Textures As") {
-                    ForEach(PakImageFormat.allCases, id: \.rawValue) { format in
-                        Button(format.menuTitle) {
-                            model.saveBspTexturesAs(node, format: format)
-                        }
-                    }
-                }
-            }
-            if model.canSaveWadTexturesAs(node) {
-                Menu("Save WAD Textures As") {
-                    ForEach(PakImageFormat.allCases, id: \.rawValue) { format in
-                        Button(format.menuTitle) {
-                            model.saveWadTexturesAs(node, format: format)
-                        }
-                    }
-                }
-            }
-        }
-        
-        Divider()
-        
-        Button("Delete", role: .destructive) {
-            // If we are right-clicking a node that isn't selected, select it first?
-            // Or just delete that specific node?
-            // The model.deleteSelectedFile() relies on selectedFile.
-            // Let's update selection first if needed, or pass node to delete.
-            // For consistency with other actions:
-            select(node)
-            model.deleteSelectedFile()
-        }
-    }
     @ViewBuilder
     private func listView(nodes: [PakNode], searchPaths: [PakNode.ID: String]) -> some View {
         PakListView(
@@ -837,17 +663,31 @@ extension FocusedValues {
 private struct WindowAccessor: NSViewRepresentable {
     let callback: (NSWindow?) -> Void
 
+    final class Coordinator {
+        weak var lastWindow: NSWindow?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         DispatchQueue.main.async {
-            callback(view.window)
+            if context.coordinator.lastWindow !== view.window {
+                context.coordinator.lastWindow = view.window
+                callback(view.window)
+            }
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         DispatchQueue.main.async {
-            callback(nsView.window)
+            if context.coordinator.lastWindow !== nsView.window {
+                context.coordinator.lastWindow = nsView.window
+                callback(nsView.window)
+            }
         }
     }
 }
@@ -1009,7 +849,7 @@ private extension ContentView {
             quickLook: {
                 quickLookSelection()
             },
-            canQuickLook: renamingNodeID == nil && !model.selectedNodes.isEmpty
+            canQuickLook: !model.selectedNodes.isEmpty
         )
     }
 
@@ -1029,10 +869,12 @@ private extension ContentView {
 
     func createFolder(at parent: PakNode?) {
         guard let newNode = model.addFolder(in: parent) else { return }
-        select(newNode)
-        beginRenaming(newNode)
         if let folder = parent {
             model.navigate(to: folder)
+        }
+        select(newNode)
+        DispatchQueue.main.async {
+            renameSelectedNode()
         }
     }
 
@@ -1044,11 +886,14 @@ private extension ContentView {
 
     var canSelectAllInCurrentFolder: Bool {
         guard let folder = model.currentFolder else { return false }
-        return !displayedNodes(in: folder).isEmpty
+        if let results = archiveSearchResults {
+            return !results.isEmpty
+        }
+        return !(folder.children ?? []).isEmpty
     }
 
     var canRenameSelectedNode: Bool {
-        model.isEditable && renamingNodeID == nil && model.selectedFile != nil
+        model.isEditable && model.selectedFile != nil
     }
 
     func renameSelectedNode() {

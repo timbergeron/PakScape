@@ -61,6 +61,10 @@ public static class EncodedImageInspector
         var segmentCount = 0;
         while (offset < limit && segmentCount++ < MaximumJpegSegments)
         {
+            if (data[offset] != 0xFF)
+            {
+                return false;
+            }
             while (offset < limit && data[offset] == 0xFF)
             {
                 offset++;
@@ -71,7 +75,7 @@ public static class EncodedImageInspector
             }
 
             var marker = data[offset++];
-            if (marker is 0xD8 or 0x01 || marker is >= 0xD0 and <= 0xD9)
+            if (marker is 0xD8 or 0x01 || marker is >= 0xD0 and <= 0xD7)
             {
                 continue;
             }

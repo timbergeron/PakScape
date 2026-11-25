@@ -19,6 +19,7 @@ public static class DesktopIntegrationService
     [
         "application/x-quake-pak",
         "application/x-quake-pk3",
+        "application/x-quake-kpf",
     ];
 
     /* Nautilus, Nemo, and Caja all read executable scripts from these folders. */
@@ -221,9 +222,23 @@ public static class DesktopIntegrationService
                 return null;
             }
 
-            var output = process.StandardOutput.ReadToEnd();
-            return process.WaitForExit(TimeSpan.FromSeconds(10)) && process.ExitCode == 0
-                ? output.Trim()
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(TimeSpan.FromSeconds(10)))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                return null;
+            }
+
+            Task.WaitAll([outputTask, errorTask], TimeSpan.FromSeconds(2));
+            return process.ExitCode == 0 && outputTask.IsCompletedSuccessfully
+                ? outputTask.Result.Trim()
                 : null;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

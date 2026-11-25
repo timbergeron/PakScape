@@ -507,32 +507,34 @@
                                 CornerRadius="3"
                                 SnapsToDevicePixels="True">
                             <Grid>
-                                <ContentPresenter Margin="8,4,28,4"
-                                                  Content="{TemplateBinding SelectionBoxItem}"
-                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  TextElement.Foreground="{TemplateBinding Foreground}"
-                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                                 <ToggleButton x:Name="DropDownButton"
-                                              Width="28"
-                                              HorizontalAlignment="Right"
+                                              HorizontalAlignment="Stretch"
+                                              VerticalAlignment="Stretch"
                                               ClickMode="Press"
                                               Focusable="False"
                                               IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=ComboBox}}">
                                     <ToggleButton.Template>
                                         <ControlTemplate TargetType="ToggleButton">
                                             <Border Background="Transparent">
-                                                <ContentPresenter HorizontalAlignment="Center"
-                                                                  VerticalAlignment="Center" />
+                                                <Path Width="8"
+                                                      Height="5"
+                                                      Margin="0,0,10,0"
+                                                      HorizontalAlignment="Right"
+                                                      VerticalAlignment="Center"
+                                                      Data="M 0,0 L 4,4 L 8,0 Z"
+                                                      Fill="{DynamicResource MutedForegroundBrush}"
+                                                      Stretch="Fill" />
                                             </Border>
                                         </ControlTemplate>
                                     </ToggleButton.Template>
-                                    <Path Width="8"
-                                          Height="5"
-                                          Data="M 0,0 L 4,4 L 8,0 Z"
-                                          Fill="{DynamicResource MutedForegroundBrush}"
-                                          Stretch="Fill" />
                                 </ToggleButton>
+                                <ContentPresenter Margin="8,4,28,4"
+                                                  IsHitTestVisible="False"
+                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  TextElement.Foreground="{TemplateBinding Foreground}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
                             </Grid>
                         </Border>
                         <Popup x:Name="PART_Popup"

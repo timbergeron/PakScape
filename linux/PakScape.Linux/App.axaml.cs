@@ -51,7 +51,7 @@ public partial class App : Application, IDisposable
             if (!DesktopCommandRunner.TryStart(desktop, _archiveService, desktop.Args))
             {
                 var startupPath = desktop.Args?
-                    .FirstOrDefault(argument => argument.Length == 0 || argument[0] != '-');
+                    .FirstOrDefault(argument => argument.Length > 0 && argument[0] != '-');
                 OpenArchiveWindow(startupPath);
             }
 

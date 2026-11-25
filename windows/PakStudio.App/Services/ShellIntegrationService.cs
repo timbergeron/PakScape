@@ -64,13 +64,14 @@ public static class ShellIntegrationService
             return;
         }
 
+        var iconPath = IconPath(executable);
         foreach (var (extension, progId, description) in ArchiveTypes)
         {
             using (var progIdKey = Registry.CurrentUser.CreateSubKey($@"{ClassesKey}\{progId}"))
             {
                 progIdKey.SetValue(null, description);
                 using var iconKey = progIdKey.CreateSubKey("DefaultIcon");
-                iconKey.SetValue(null, $"\"{IconPath(executable)}\"");
+                iconKey.SetValue(null, $"\"{iconPath}\"");
                 using var commandKey = progIdKey.CreateSubKey(@"shell\open\command");
                 commandKey.SetValue(null, OpenCommand(executable));
             }

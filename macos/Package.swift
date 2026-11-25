@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "PakArchiveCore",
     platforms: [
-        .macOS(.v13),
+        .macOS(.v14),
     ],
     products: [
         .library(name: "PakArchiveCore", targets: ["PakArchiveCore"]),
@@ -17,6 +17,7 @@ let package = Package(
             exclude: [
                 "Assets.xcassets",
                 "PrivacyInfo.xcprivacy",
+                "BspLevelMapView.swift",
                 "BspLevelPreviewRenderer.swift",
                 "ContentView.swift",
                 "FinderServices.swift",
@@ -25,6 +26,8 @@ let package = Package(
                 "PakDocument.swift",
                 "PakExplorerApp.swift",
                 "PakIconView.swift",
+                "PakImageConverter.swift",
+                "PakItemInfo.swift",
                 "PakListView.swift",
                 "PakItemInfoWindow.swift",
                 "PakQuickLook.swift",
@@ -32,6 +35,7 @@ let package = Package(
                 "PakScape-Bridging-Header.h",
                 "PreferencesView.swift",
                 "QuakeModelViewer.swift",
+                "SidebarSplit.swift",
                 "SkyboxPreviewWindow.swift",
             ],
             sources: [

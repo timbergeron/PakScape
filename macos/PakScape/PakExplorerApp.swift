@@ -29,10 +29,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         PakQuickLook.shared.hide()
+        LoopbackAssetServer.shared.stop()
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let recentURLs = NSDocumentController.shared.recentDocumentURLs
+        guard !recentURLs.isEmpty else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
 
@@ -89,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             guard let fileMenu = NSApp.mainMenu?.item(withTitle: "File")?.submenu else { return }
             let blankItems = fileMenu.items.filter { item in
+                guard !item.isSeparatorItem else { return false }
                 let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 return title.isEmpty || title == "NSMenuItem"
             }
@@ -104,9 +107,7 @@ struct PakScapeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
-        if #available(macOS 10.12, *) {
-            NSWindow.allowsAutomaticWindowTabbing = false
-        }
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
     
     var body: some Scene {

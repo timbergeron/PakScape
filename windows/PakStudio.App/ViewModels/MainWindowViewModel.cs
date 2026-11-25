@@ -1114,7 +1114,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
 
             var targetPath = Path.Combine(directory, trimmed);
-            if (File.Exists(targetPath) || Directory.Exists(targetPath))
+            if (!string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
+                (File.Exists(targetPath) || Directory.Exists(targetPath)))
             {
                 _messageBoxService.ShowError(
                     "Rename Failed",

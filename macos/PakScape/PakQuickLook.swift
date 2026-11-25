@@ -79,9 +79,13 @@ final class PakQuickLookItem: NSObject, QLPreviewItem {
         let destination = cleanupURL.appendingPathComponent(
             "preview-\(UUID().uuidString).png"
         )
+        let previousURL = previewItemURL
         do {
             try png.write(to: destination, options: .atomic)
             previewItemURL = destination
+            if let previousURL, previousURL != destination, previousURL != cleanupURL {
+                try? FileManager.default.removeItem(at: previousURL)
+            }
             return image
         } catch {
             return nil

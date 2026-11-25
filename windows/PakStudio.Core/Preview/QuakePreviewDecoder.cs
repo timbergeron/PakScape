@@ -104,6 +104,8 @@ internal static class QuakePreviewDecoder
     {
         bitmap = null!;
         if (data.Length < 84 ||
+            !data.AsSpan(0, 4).SequenceEqual("IDPO"u8) ||
+            !TryReadInt32(data, 4, out var version) || version != 6 ||
             !TryReadInt32(data, 48, out var skinCount) || skinCount <= 0 ||
             !TryReadInt32(data, 52, out var width) ||
             !TryReadInt32(data, 56, out var height) ||
@@ -148,6 +150,8 @@ internal static class QuakePreviewDecoder
     {
         bitmap = null!;
         if (data.Length < 36 ||
+            !data.AsSpan(0, 4).SequenceEqual("IDSP"u8) ||
+            !TryReadInt32(data, 4, out var version) || version is not (1 or 32) ||
             !TryReadInt32(data, 16, out var defaultWidth) ||
             !TryReadInt32(data, 20, out var defaultHeight) ||
             !TryReadInt32(data, 24, out var frameCount) || frameCount <= 0 ||
@@ -582,7 +586,8 @@ internal static class QuakePreviewDecoder
             return false;
         }
 
-        if (TryReadLump(data, 0, out var entityOffset, out var entityLength) &&
+        if (options != default &&
+            TryReadLump(data, 0, out var entityOffset, out var entityLength) &&
             entityLength <= MaximumBspEntityBytes)
         {
             DrawBspMarkers(

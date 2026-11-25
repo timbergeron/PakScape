@@ -15,9 +15,9 @@ Each edition uses the platform's native desktop conventions while sharing the sa
 ## Features
 
 - Browse archives as a folder tree, list, or icon grid with inline thumbnails and platform-appropriate file-type icons.
-- Add, rename, move, copy, remove, and export files and folders, with native Undo and Redo on macOS.
+- Add, rename, move, copy, remove, and export files and folders, with Undo and Redo across macOS, Windows, and Linux.
 - Press Space to preview selected text, common images, and Quake assets, including BSP, LMP, MDL, PCX, SPR, TGA, and WAD files. Optional Quick Preview checkboxes label major BSP items and objectives.
-- Inspect MDL, MD3, MD5, and IQM v2 models in an interactive viewer: drag to orbit, right-drag to pan, scroll or pinch to zoom, and leave it alone to watch it turn. Double-click a model to open it. The viewer plays embedded IQM skeletal animations and looks up MD3, MD5, and IQM textures in the archive.
+- Inspect MDL, MD3, MD5, and IQM v2 models in an interactive viewer: drag to orbit, right-drag to pan, scroll or pinch to zoom, and leave it alone to watch it turn. Double-click a model to open it. The viewer plays MDL, MD3, and IQM animations and looks up MD3, MD5, and IQM textures in the archive.
 - Watch SPR and SPR32 sprites animate in the same viewer, frame by frame at the rate the file asks for, on a fullbright card you can still orbit.
 - Turn BSP brush models — ammo boxes, health kits, and prefab props — in the same viewer, textured from the file. PakScape spots them by their content, not their name, so a playable level keeps its flat overview instead.
 - Preview QSS-M audio consistently on every platform: WAV, MP3, FLAC, Ogg Vorbis, Ogg Opus, IT, S3M, XM, MOD, and UMX.

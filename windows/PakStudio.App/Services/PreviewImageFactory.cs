@@ -50,11 +50,11 @@ internal static class PreviewImageFactory
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
         if (width >= height)
         {
-            bitmap.DecodePixelWidth = Math.Min(width, maximumDimension);
+            bitmap.DecodePixelWidth = Math.Max(1, Math.Min(width, maximumDimension));
         }
         else
         {
-            bitmap.DecodePixelHeight = Math.Min(height, maximumDimension);
+            bitmap.DecodePixelHeight = Math.Max(1, Math.Min(height, maximumDimension));
         }
         bitmap.StreamSource = stream;
         bitmap.EndInit();

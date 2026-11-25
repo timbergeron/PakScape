@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -1085,6 +1086,55 @@ void testAutoRotate() {
     pkm_model_destroy(model);
 }
 
+void testHardeningRegressions() {
+    char error[256]{};
+
+    // NaN elapsed time must not poison camera or animation state.
+    const std::vector<unsigned char> mdl = buildMdl();
+    pkm_model *model = pkm_model_create(mdl.data(), mdl.size(), "mdl", error, sizeof(error));
+    check(model != nullptr, "hardening test MDL parses");
+    if (model != nullptr) {
+        pkm_view *view = pkm_view_create(model);
+        pkm_view_set_auto_rotate(view, 0);
+        settle(view);
+        pkm_view_advance(view, std::numeric_limits<double>::quiet_NaN());
+        pkm_view_advance(view, 1.0 / 60.0);
+        const std::vector<unsigned char> frame = renderFrame(view, 64, 64);
+        check(brightPixelCount(frame) > 10, "NaN advance does not corrupt model rendering");
+        pkm_view_destroy(view);
+        pkm_model_destroy(model);
+    }
+
+    // Truncated MD5 mesh missing closing brace must be rejected.
+    std::string truncatedMd5 = buildMd5("textures/test");
+    const size_t lastBrace = truncatedMd5.rfind('}');
+    if (lastBrace != std::string::npos) {
+        truncatedMd5.erase(lastBrace);
+    }
+    check(pkm_model_create(truncatedMd5.data(), truncatedMd5.size(), "md5mesh", error,
+                           sizeof(error)) == nullptr,
+          "MD5 mesh missing closing brace is rejected");
+
+    // MD5 negative weight count must be rejected.
+    const std::string badWeightMd5 =
+        "MD5Version 10\n"
+        "numJoints 1\n"
+        "numMeshes 1\n"
+        "joints { \"origin\" -1 ( 0 0 0 ) ( 0 0 0 ) }\n"
+        "mesh {\n"
+        "  shader \"test\"\n"
+        "  numverts 1\n"
+        "  vert 0 ( 0 0 ) 0 -1\n"
+        "  numtris 1\n"
+        "  tri 0 0 0 0\n"
+        "  numweights 1\n"
+        "  weight 0 0 1 ( 0 0 0 )\n"
+        "}\n";
+    check(pkm_model_create(badWeightMd5.data(), badWeightMd5.size(), "md5mesh", error,
+                           sizeof(error)) == nullptr,
+          "MD5 mesh with negative weightCount is rejected");
+}
+
 }  // namespace
 
 int main() {
@@ -1097,6 +1147,7 @@ int main() {
     testSpr();
     testBsp();
     testAutoRotate();
+    testHardeningRegressions();
 
     if (failures > 0) {
         std::fprintf(stderr, "%d model API checks failed\n", failures);

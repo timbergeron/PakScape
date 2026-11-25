@@ -27,7 +27,7 @@ public static class WindowsFileNameValidator
         }
 
         var periodIndex = name.IndexOf('.');
-        var baseName = periodIndex >= 0 ? name[..periodIndex] : name;
+        var baseName = (periodIndex >= 0 ? name[..periodIndex] : name).TrimEnd(' ');
         if (ReservedBaseNames.Contains(baseName))
         {
             throw new ArchiveValidationException(

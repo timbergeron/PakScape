@@ -175,6 +175,7 @@ struct PakListView: NSViewRepresentable {
         tableView.addTableColumn(sizeColumn)
         tableView.addTableColumn(typeColumn)
         tableView.addTableColumn(detailsColumn)
+        tableView.sortDescriptors = sortDescriptors(from: sortOrder)
         tableView.headerView = NSTableHeaderView()
         tableView.onHandledKeyDown = { [weak coordinator = context.coordinator] event in
             coordinator?.handleKeyDown(event) ?? false
@@ -196,6 +197,19 @@ struct PakListView: NSViewRepresentable {
 
         context.coordinator.tableView = tableView
         return scrollView
+    }
+
+    private func sortDescriptors(from order: [KeyPathComparator<PakNode>]) -> [NSSortDescriptor] {
+        guard let primary = order.first else { return [] }
+        let ascending = primary.order == .forward
+        switch primary.keyPath {
+        case \PakNode.fileSize:
+            return [NSSortDescriptor(key: "size", ascending: ascending)]
+        case \PakNode.fileType:
+            return [NSSortDescriptor(key: "type", ascending: ascending, selector: #selector(NSString.localizedStandardCompare(_:)))]
+        default:
+            return [NSSortDescriptor(key: "name", ascending: ascending, selector: #selector(NSString.localizedStandardCompare(_:)))]
+        }
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
@@ -220,11 +234,8 @@ struct PakListView: NSViewRepresentable {
         })
         if tableView.selectedRowIndexes != indexes {
             context.coordinator.cancelPendingRename()
-            tableView.selectRowIndexes(indexes, byExtendingSelection: false)
-            context.coordinator.lastSelectionChange = Date()
-        } else {
-            tableView.selectRowIndexes(indexes, byExtendingSelection: false)
         }
+        tableView.selectRowIndexes(indexes, byExtendingSelection: false)
     }
 
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
@@ -232,7 +243,6 @@ struct PakListView: NSViewRepresentable {
         weak var tableView: NSTableView?
         private var renameWorkItem: DispatchWorkItem?
         var isRenamePending: Bool { renameWorkItem != nil }
-        var lastSelectionChange = Date.distantPast
         private let nameColumnIdentifier = pakListNameColumnIdentifier
         private let typeSelectionResetInterval: TimeInterval = 1.0
         private var typeSelectionBuffer = ""
@@ -328,11 +338,13 @@ struct PakListView: NSViewRepresentable {
         }
 
         private func commitRename(row: Int, newNameRaw: String, textField: NSTextField) {
-            let newName = newNameRaw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !newName.isEmpty else { return }
             guard row >= 0, row < parent.nodes.count else { return }
-
             let node = parent.nodes[row]
+            let newName = newNameRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !newName.isEmpty else {
+                textField.stringValue = node.name
+                return
+            }
             guard newName != node.name else { return }
 
             if !parent.viewModel.rename(node: node, to: newName) {
@@ -398,13 +410,6 @@ struct PakListView: NSViewRepresentable {
             return NSRange(location: 0, length: length)
         }
 
-        private func selectFilenameBase(row: Int) {
-            guard let tableView else { return }
-            guard row >= 0, row < parent.nodes.count else { return }
-            guard let editor = tableView.currentEditor() as? NSTextView else { return }
-            editor.selectedRange = filenameBaseRange(for: parent.nodes[row].name)
-        }
-
         private func beginRenaming(row: Int) {
             guard parent.viewModel.isEditable else { return }
             guard let tableView else { return }
@@ -424,7 +429,6 @@ struct PakListView: NSViewRepresentable {
             }
             
             cancelPendingRename()
-            lastSelectionChange = Date()
             
             let indexes = tableView.selectedRowIndexes
             var ids = Set<PakNode.ID>()
@@ -687,19 +691,21 @@ struct PakListView: NSViewRepresentable {
                   pakTableView.lastMouseDownWasOnNameText else { return }
             
             let workItem = DispatchWorkItem { [weak self] in
-                guard let self = self, let tableView = self.tableView else { return }
-                guard row >= 0,
+                guard let self = self else { return }
+                defer { self.renameWorkItem = nil }
+                guard let tableView = self.tableView,
+                      row >= 0,
                       row < self.parent.nodes.count else { return }
 
                 // Verify it's still the only selected item.
                 let selected = tableView.selectedRowIndexes
                 guard selected.contains(row), selected.count == 1 else { return }
 
-                    let nameColumn = tableView.column(withIdentifier: self.nameColumnIdentifier)
-                    guard nameColumn != -1 else { return }
+                let nameColumn = tableView.column(withIdentifier: self.nameColumnIdentifier)
+                guard nameColumn != -1 else { return }
 
-                    self.beginRenaming(row: row)
-                }
+                self.beginRenaming(row: row)
+            }
             renameWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: workItem)
         }
@@ -847,7 +853,7 @@ struct PakListView: NSViewRepresentable {
 
             menu.addItem(.separator())
 
-            let addFilesItem = NSMenuItem(title: "Add File(s)", action: #selector(addFiles(_:)), keyEquivalent: "")
+            let addFilesItem = NSMenuItem(title: "Add File(s)…", action: #selector(addFiles(_:)), keyEquivalent: "")
             addFilesItem.target = self
             addFilesItem.isEnabled = parent.viewModel.canAddFiles
             menu.addItem(addFilesItem)

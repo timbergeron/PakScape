@@ -74,6 +74,7 @@ struct pka_player {
     ma_decoder miniaudio_decoder{};
     bool miniaudio_decoder_initialized = false;
     stb_vorbis *vorbis_decoder = nullptr;
+    int vorbis_channels = 0;
     OggOpusFile *opus_decoder = nullptr;
     openmpt_module *openmpt_decoder = nullptr;
 
@@ -99,20 +100,44 @@ std::uint64_t read_frames(pka_player *player, float *output, std::uint64_t reque
                 &frames_read);
             return result == MA_SUCCESS || result == MA_AT_END ? frames_read : 0;
         }
-        case DecoderKind::vorbis:
-            return static_cast<std::uint64_t>(stb_vorbis_get_samples_float_interleaved(
+        case DecoderKind::vorbis: {
+            const int frames_read = stb_vorbis_get_samples_float_interleaved(
                 player->vorbis_decoder,
                 static_cast<int>(kOutputChannels),
                 output,
-                static_cast<int>(requested_frames * kOutputChannels)));
-        case DecoderKind::opus: {
-            const int frames_read = op_read_float_stereo(
-                player->opus_decoder,
-                output,
-                static_cast<int>(std::min<std::uint64_t>(
-                    requested_frames * kOutputChannels,
-                    static_cast<std::uint64_t>(std::numeric_limits<int>::max()))));
+                static_cast<int>(requested_frames * kOutputChannels));
+            if (frames_read > 0 && player->vorbis_channels == 1) {
+                // stb_vorbis writes mono samples to the left channel and zeroes the right channel.
+                for (int frame = 0; frame < frames_read; ++frame) {
+                    output[static_cast<size_t>(frame) * 2 + 1] = output[static_cast<size_t>(frame) * 2];
+                }
+            }
             return frames_read > 0 ? static_cast<std::uint64_t>(frames_read) : 0;
+        }
+        case DecoderKind::opus: {
+            std::uint64_t total_frames = 0;
+            int hole_retries = 0;
+            while (total_frames < requested_frames) {
+                const std::uint64_t remaining_samples = (requested_frames - total_frames) * kOutputChannels;
+                const int chunk_samples = static_cast<int>(std::min<std::uint64_t>(
+                    remaining_samples,
+                    static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
+                const int frames_read = op_read_float_stereo(
+                    player->opus_decoder,
+                    output + (total_frames * kOutputChannels),
+                    chunk_samples);
+                if (frames_read > 0) {
+                    total_frames += static_cast<std::uint64_t>(frames_read);
+                    hole_retries = 0;
+                    continue;
+                }
+                if (frames_read == OP_HOLE && hole_retries < 16) {
+                    ++hole_retries;
+                    continue;
+                }
+                break;
+            }
+            return total_frames;
         }
         case DecoderKind::openmpt:
             return static_cast<std::uint64_t>(openmpt_module_read_interleaved_float_stereo(
@@ -201,6 +226,7 @@ bool initialize_vorbis_decoder(pka_player *player) {
     }
 
     const stb_vorbis_info info = stb_vorbis_get_info(player->vorbis_decoder);
+    player->vorbis_channels = info.channels;
     player->sample_rate = info.sample_rate;
     player->length_frames = stb_vorbis_stream_length_in_samples(player->vorbis_decoder);
     return player->length_frames > 0 && player->sample_rate > 0;
@@ -260,7 +286,13 @@ bool initialize_openmpt_decoder(pka_player *player, std::string &detail) {
     }
     player->sample_rate = kTrackerSampleRate;
     player->length_frames = static_cast<std::uint64_t>(std::ceil(duration * player->sample_rate));
-    return player->length_frames > 0;
+    if (player->length_frames > 0) {
+        // libopenmpt copies module data during creation, so release our duplicate buffer.
+        player->encoded_data.clear();
+        player->encoded_data.shrink_to_fit();
+        return true;
+    }
+    return false;
 }
 
 void uninitialize_decoder(pka_player *player) {
@@ -395,8 +427,11 @@ int pka_player_play(pka_player *player) {
     if (player == nullptr || !player->device_initialized) {
         return PKA_ERROR_INVALID_ARGUMENT;
     }
-    if (player->finished.load(std::memory_order_acquire) && pka_player_seek(player, 0) != PKA_OK) {
-        return PKA_ERROR_DECODE;
+    if (player->finished.load(std::memory_order_acquire)) {
+        const int seek_status = pka_player_seek(player, 0);
+        if (seek_status != PKA_OK) {
+            return seek_status;
+        }
     }
     player->playing.store(true, std::memory_order_release);
     if (ma_device_start(&player->device) != MA_SUCCESS) {
@@ -429,7 +464,7 @@ int pka_player_seek(pka_player *player, double seconds) {
     const std::uint64_t target = std::min(
         static_cast<std::uint64_t>(std::llround(clamped * player->sample_rate)),
         player->length_frames);
-    if (!seek_decoder(player, target)) {
+    if (target < player->length_frames && !seek_decoder(player, target)) {
         return PKA_ERROR_DECODE;
     }
 

@@ -93,9 +93,10 @@ private extension PakFormatInspector {
 
     static func md5Value(_ text: String, key: String) -> Int? {
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let parts = rawLine
+            let uncommented = rawLine.range(of: "//").map { rawLine[..<$0.lowerBound] } ?? rawLine
+            let parts = uncommented
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .split(whereSeparator: { $0.isWhitespace || $0 == "/" })
+                .split(whereSeparator: \.isWhitespace)
             if parts.count >= 2, parts[0] == Substring(key), let value = Int(parts[1]), value >= 0 {
                 return value
             }
@@ -107,9 +108,10 @@ private extension PakFormatInspector {
         var total = 0
         var found = false
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let parts = rawLine
+            let uncommented = rawLine.range(of: "//").map { rawLine[..<$0.lowerBound] } ?? rawLine
+            let parts = uncommented
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .split(whereSeparator: { $0.isWhitespace || $0 == "/" })
+                .split(whereSeparator: \.isWhitespace)
             if parts.count >= 2, parts[0] == Substring(key), let value = Int(parts[1]), value >= 0 {
                 total += value
                 found = true
@@ -302,14 +304,20 @@ private extension PakFormatInspector {
 
     static func lastOggGranule(_ data: Data) -> UInt64? {
         guard data.count >= 27 else { return nil }
-        for cursor in stride(from: data.count - 27, through: 0, by: -1) {
-            if ascii(data, at: cursor, length: 4) == "OggS",
-               let granule = uint64LE(data, at: cursor + 6),
-               granule != UInt64.max {
-                return granule
+        return data.withUnsafeBytes { raw -> UInt64? in
+            guard let bytes = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            for cursor in stride(from: data.count - 27, through: 0, by: -1) {
+                if bytes[cursor] == 0x4F,     // 'O'
+                   bytes[cursor + 1] == 0x67, // 'g'
+                   bytes[cursor + 2] == 0x67, // 'g'
+                   bytes[cursor + 3] == 0x53, // 'S'
+                   let granule = uint64LE(data, at: cursor + 6),
+                   granule != UInt64.max {
+                    return granule
+                }
             }
+            return nil
         }
-        return nil
     }
 
     static func addOggComments(
@@ -1423,7 +1431,8 @@ enum PakFormatInspector {
             details.append(detail("Sample Rate", "\(formatted(sampleRate)) Hz"))
             details.append(detail("Channels", channelMode == 3 ? "Mono" : "Stereo"))
             if bitrate > 0 {
-                details.append(detail("Duration", duration(Double(fileSize * 8) / Double(bitrate * 1_000))))
+                let audioBytes = max(0, fileSize - cursor)
+                details.append(detail("Duration", duration(Double(audioBytes * 8) / Double(bitrate * 1_000))))
             }
             break
         }

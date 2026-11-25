@@ -371,7 +371,7 @@ public partial class MainWindow : Window
             .OfType<TextBox>()
             .FirstOrDefault(textBox =>
                 textBox.Classes.Contains("inline-rename") &&
-                textBox.IsVisible &&
+                textBox.IsEffectivelyVisible &&
                 textBox.DataContext is ArchiveItemViewModel { IsRenaming: true });
 
     /// <summary>Commits an open inline rename when the click lands anywhere else. Clicking

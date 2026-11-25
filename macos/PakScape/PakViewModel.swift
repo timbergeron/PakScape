@@ -70,7 +70,14 @@ final class PakViewModel: NSObject, ObservableObject {
     private(set) var isEditable: Bool
     private static var sharedClipboard: ClipboardPayload?
     private var clipboard: ClipboardPayload? {
-        get { Self.sharedClipboard }
+        get {
+            guard let payload = Self.sharedClipboard else { return nil }
+            if NSPasteboard.general.changeCount != payload.pasteboardChangeCount {
+                Self.sharedClipboard = nil
+                return nil
+            }
+            return payload
+        }
         set { Self.sharedClipboard = newValue }
     }
     static let archiveDragType = NSPasteboard.PasteboardType("com.timbergeron.pakscape.archive-item-drag")
@@ -84,8 +91,9 @@ final class PakViewModel: NSObject, ObservableObject {
         "md5mesh", "md5anim", "mesh", "anim",
     ]
     private static let textQuickLookExtensions: Set<String> = [
-        "arena", "cfg", "csv", "def", "ent", "ini", "json", "log", "map", "md",
-        "menu", "qc", "rc", "shader", "txt", "xml", "yaml", "yml",
+        "arena", "cfg", "csv", "def", "ent", "fgd", "ini", "json", "loc", "log",
+        "lst", "map", "md", "menu", "pts", "qc", "rc", "rtlights", "scr", "shader",
+        "skin", "src", "txt", "xml", "yaml", "yml",
     ]
     private static let maximumPreviewFileSize = 128 * 1_024 * 1_024
     private static let maximumNativeThumbnailFileSize = 32 * 1_024 * 1_024
@@ -184,6 +192,7 @@ final class PakViewModel: NSObject, ObservableObject {
         let isCut: Bool
         let originalIDs: [PakNode.ID]
         let exportedURLs: [URL]    // Temp file URLs for Finder paste
+        let pasteboardChangeCount: Int
         weak var sourceModel: PakViewModel?
 
         init(
@@ -191,12 +200,14 @@ final class PakViewModel: NSObject, ObservableObject {
             isCut: Bool,
             originalIDs: [PakNode.ID],
             exportedURLs: [URL],
+            pasteboardChangeCount: Int,
             sourceModel: PakViewModel?
         ) {
             self.nodes = nodes
             self.isCut = isCut
             self.originalIDs = originalIDs
             self.exportedURLs = exportedURLs
+            self.pasteboardChangeCount = pasteboardChangeCount
             self.sourceModel = sourceModel
         }
     }
@@ -410,7 +421,7 @@ final class PakViewModel: NSObject, ObservableObject {
                 return nil
             }
 
-            let path = node.entry?.name ?? node.name
+            let path = pakFile.flatMap { archivePath(for: node, in: $0.root) } ?? node.entry?.name ?? node.name
             let resolver = QuakeModelTextureResolver(
                 files: archiveFiles,
                 folderPath: (path as NSString).deletingLastPathComponent,
@@ -437,9 +448,23 @@ final class PakViewModel: NSObject, ObservableObject {
         return items
     }
 
+    private func archivePath(for target: PakNode, in node: PakNode, prefix: String = "") -> String? {
+        for child in node.children ?? [] {
+            let childPath = prefix.isEmpty ? child.name : "\(prefix)/\(child.name)"
+            if child === target {
+                return childPath
+            }
+            if child.isFolder, let found = archivePath(for: target, in: child, prefix: childPath) {
+                return found
+            }
+        }
+        return nil
+    }
+
     /// Skins can be Quake images or ordinary ones, so both decoders are tried.
     private func modelTextureImage(fileName: String, data: Data) -> NSImage? {
-        renderPreviewImage(fileName: fileName, data: data) ?? NSImage(data: data)
+        renderPreviewImage(fileName: fileName, data: data)
+            ?? NativeImagePreviewRenderer.renderImage(data: data)
     }
 
     private func prepareQuickLookItems(for nodes: [PakNode]) throws -> [PakQuickLookItem] {
@@ -788,17 +813,6 @@ final class PakViewModel: NSObject, ObservableObject {
         alert.runModal()
     }
 
-    func write(node: PakNode, toDirectory directory: URL) throws {
-        try PakPathValidator.validateNodeName(node.name)
-        let destination = directory.appendingPathComponent(node.name, isDirectory: node.isFolder)
-        if node.isFolder {
-            try PakFilesystemExporter.export(node: node, originalData: pakFile?.data, to: destination)
-        } else {
-            let data = try PakNodeData.data(for: node, originalData: pakFile?.data)
-            try data.write(to: destination)
-        }
-    }
-
     func exportSelectionToTemporaryLocation(nodes: [PakNode]) throws -> URL {
         guard !nodes.isEmpty else {
             throw PakError.unknown("No items were selected for export.")
@@ -909,14 +923,15 @@ final class PakViewModel: NSObject, ObservableObject {
             let snapshots = try nodes.map { try PakTreeMutation.clipboardSnapshot(of: $0, originalData: pakFile?.data) }
             let exportedURLs = try exportSelectionForPasteboard(nodes: nodes)
             let ids = isCut ? nodes.map { $0.id } : []
+            prepareFinderPasteboard(with: exportedURLs)
             clipboard = ClipboardPayload(
                 nodes: snapshots,
                 isCut: isCut,
                 originalIDs: ids,
                 exportedURLs: exportedURLs,
+                pasteboardChangeCount: NSPasteboard.general.changeCount,
                 sourceModel: isCut ? self : nil
             )
-            prepareFinderPasteboard(with: exportedURLs)
         } catch {
             let alert = NSAlert(error: error)
             alert.alertStyle = .warning
@@ -1128,35 +1143,6 @@ final class PakViewModel: NSObject, ObservableObject {
         pasteboard.writeObjects(urls as [NSURL])
     }
 
-
-    // Export the currently-selected file
-    func exportSelectedFile() {
-        guard let node = selectedNodes.first ?? selectedFile else { return }
-
-        let data: Data
-        do {
-            data = try PakNodeData.data(for: node, originalData: pakFile?.data)
-        } catch {
-            let alert = NSAlert(error: error)
-            alert.runModal()
-            return
-        }
-
-        let save = NSSavePanel()
-        save.nameFieldStringValue = node.name
-        
-        save.begin { response in
-            guard response == .OK, let outURL = save.url else { return }
-            guard pakScapeConfirmOverwriteIfNeeded(at: outURL) else { return }
-            do {
-                try data.write(to: outURL, options: .atomic)
-            } catch {
-                let alert = NSAlert(error: error)
-                alert.runModal()
-            }
-        }
-    }
-
     func canSaveImageAs(_ node: PakNode) -> Bool {
         guard !node.isFolder else { return false }
         let sourceExtension = (node.name as NSString).pathExtension.lowercased()
@@ -1230,27 +1216,39 @@ final class PakViewModel: NSObject, ObservableObject {
             }
 
             let sourceName = node.name as NSString
-            let suffix = convertedSkins.count == 1 ? "_skin" : "_skins"
-            let outputName = sourceName.deletingPathExtension + suffix + "." + format.pathExtension
-            let save = NSSavePanel()
-            save.title = convertedSkins.count == 1 ? "Save Model Skin As" : "Save Model Skins As"
-            save.nameFieldStringValue = outputName
-            if let contentType = UTType(filenameExtension: format.pathExtension) {
-                save.allowedContentTypes = [contentType]
-            }
-            save.canCreateDirectories = true
-            save.begin { response in
-                guard response == .OK, let outputURL = save.url else { return }
-                do {
-                    if convertedSkins.count == 1 {
-                        guard pakScapeConfirmOverwriteIfNeeded(at: outputURL) else { return }
+            if convertedSkins.count == 1 {
+                let outputName = sourceName.deletingPathExtension + "_skin." + format.pathExtension
+                let save = NSSavePanel()
+                save.title = "Save Model Skin As"
+                save.nameFieldStringValue = outputName
+                if let contentType = UTType(filenameExtension: format.pathExtension) {
+                    save.allowedContentTypes = [contentType]
+                }
+                save.canCreateDirectories = true
+                save.begin { response in
+                    guard response == .OK, let outputURL = save.url else { return }
+                    do {
                         try convertedSkins[0].write(to: outputURL, options: .atomic)
-                    } else {
-                        let folder = outputURL.deletingLastPathComponent()
-                        let baseName = outputURL.deletingPathExtension().lastPathComponent
+                    } catch {
+                        NSAlert(error: error).runModal()
+                    }
+                }
+            } else {
+                // Multi-file exports need a sandbox-approved directory rather than a single-file NSSavePanel.
+                let panel = NSOpenPanel()
+                panel.title = "Save Model Skins As"
+                panel.prompt = "Save"
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.canCreateDirectories = true
+                panel.allowsMultipleSelection = false
+                let baseName = Self.safeTextureFileName(sourceName.deletingPathExtension, fallbackIndex: 0)
+                panel.begin { response in
+                    guard response == .OK, let folder = panel.url else { return }
+                    do {
                         let outputURLs = convertedSkins.indices.map { skinIndex in
                             folder.appendingPathComponent(
-                                "\(baseName)_\(skinIndex + 1).\(format.pathExtension)"
+                                "\(baseName)_skin_\(skinIndex + 1).\(format.pathExtension)"
                             )
                         }
                         for outputURL in outputURLs {
@@ -1259,9 +1257,9 @@ final class PakViewModel: NSObject, ObservableObject {
                         for (skinIndex, data) in convertedSkins.enumerated() {
                             try data.write(to: outputURLs[skinIndex], options: .atomic)
                         }
+                    } catch {
+                        NSAlert(error: error).runModal()
                     }
-                } catch {
-                    NSAlert(error: error).runModal()
                 }
             }
         } catch {
@@ -1602,11 +1600,14 @@ final class PakViewModel: NSObject, ObservableObject {
         let version = pakFile?.version
 
         previewImageRequests[nodeID] = Task { @MainActor [weak self] in
-            guard let self else { return }
             await Self.nativeThumbnailWorkLimiter.acquire()
 
             do {
                 try Task.checkCancellation()
+                guard self != nil else {
+                    await Self.nativeThumbnailWorkLimiter.release()
+                    return
+                }
                 let stagedURLs = try await Task.detached(priority: .utility) {
                     let fileManager = FileManager.default
                     let base = fileManager.temporaryDirectory
@@ -1646,13 +1647,13 @@ final class PakViewModel: NSObject, ObservableObject {
                     .generateBestRepresentation(for: request)
 
                 await Self.nativeThumbnailWorkLimiter.release()
-                guard !Task.isCancelled, self.pakFile?.version == version else { return }
+                guard !Task.isCancelled, let self, self.pakFile?.version == version else { return }
                 self.previewImageCache[nodeID] = representation.nsImage
                 self.previewImageRequests[nodeID] = nil
                 self.objectWillChange.send()
             } catch {
                 await Self.nativeThumbnailWorkLimiter.release()
-                guard !Task.isCancelled, self.pakFile?.version == version else { return }
+                guard !Task.isCancelled, let self, self.pakFile?.version == version else { return }
                 self.previewImageRequests[nodeID] = nil
                 self.previewImageMisses.insert(nodeID)
                 self.objectWillChange.send()
@@ -1818,23 +1819,32 @@ final class PakViewModel: NSObject, ObservableObject {
         guard count > 0 else { return [] }
         guard !data.isEmpty else { return Array(repeating: 0.2, count: count) }
 
-        let bytes = [UInt8](data)
-        let offset = bytes.count >= 12 &&
-            bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
-            bytes[8] == 0x57 && bytes[9] == 0x41 && bytes[10] == 0x56 && bytes[11] == 0x45 ? 44 : 0
-        let length = max(1, bytes.count - offset)
-
-        return (0..<count).map { index in
-            let start = offset + index * length / count
-            let end = max(start + 1, offset + (index + 1) * length / count)
-            var total: CGFloat = 0
-            var sampleCount = 0
-            for position in start..<min(end, bytes.count) {
-                total += abs(CGFloat(bytes[position]) - 128) / 128
-                sampleCount += 1
+        return data.withUnsafeBytes { rawBuffer -> [CGFloat] in
+            guard let bytes = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                return Array(repeating: 0.2, count: count)
             }
-            let amplitude = sampleCount == 0 ? 0.2 : total / CGFloat(sampleCount)
-            return min(1, max(0.16, 0.16 + amplitude * 0.94))
+            let totalBytes = data.count
+            let offset = totalBytes >= 12 &&
+                bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                bytes[8] == 0x57 && bytes[9] == 0x41 && bytes[10] == 0x56 && bytes[11] == 0x45 ? 44 : 0
+            let length = max(1, totalBytes - offset)
+
+            return (0..<count).map { index in
+                let start = offset + index * length / count
+                let end = min(totalBytes, max(start + 1, offset + (index + 1) * length / count))
+                let bucketLength = max(1, end - start)
+                let step = max(1, bucketLength / 256)
+                var total: CGFloat = 0
+                var sampleCount = 0
+                var position = start
+                while position < end {
+                    total += abs(CGFloat(bytes[position]) - 128) / 128
+                    sampleCount += 1
+                    position += step
+                }
+                let amplitude = sampleCount == 0 ? 0.2 : total / CGFloat(sampleCount)
+                return min(1, max(0.16, 0.16 + amplitude * 0.94))
+            }
         }
     }
     
@@ -1907,6 +1917,13 @@ final class PakViewModel: NSObject, ObservableObject {
             target.applyArchiveMove(move, undo: !undo)
         }
         move.apply(undo: undo)
+        var affectedParents: [ObjectIdentifier: PakNode] = [:]
+        for placement in move.sources + move.destinations {
+            affectedParents[ObjectIdentifier(placement.parent)] = placement.parent
+        }
+        for parent in affectedParents.values {
+            sortFolder(parent)
+        }
         stopAudioPreview()
         selectedNodes = []
         selectedFile = nil
@@ -2028,6 +2045,9 @@ final class PakViewModel: NSObject, ObservableObject {
             target.applyRename(node: node, name: previousName, actionName: actionName)
         }
         node.name = name
+        if let root = pakFile?.root, let parent = parentNode(of: node, in: root) {
+            sortFolder(parent)
+        }
         notifyDocumentChanged()
     }
 
@@ -2063,15 +2083,28 @@ final class PakViewModel: NSObject, ObservableObject {
         )
 
         PakTreeMutation.apply(removing: removing, inserting: inserting)
+        pruneNavigationHistory()
 
         stopAudioPreview()
         if let fallbackFolder {
-            navigate(to: fallbackFolder)
+            isNavigatingHistory = true
+            currentFolder = fallbackFolder
+            isNavigatingHistory = false
         }
         selectedNodes = []
         selectedFile = nil
         selectionResetVersion = UUID()
         notifyDocumentChanged()
+    }
+
+    private func pruneNavigationHistory() {
+        guard let root = pakFile?.root else {
+            backStack.removeAll()
+            forwardStack.removeAll()
+            return
+        }
+        backStack.removeAll { PakTreeMutation.depth(of: $0, in: root) == nil }
+        forwardStack.removeAll { PakTreeMutation.depth(of: $0, in: root) == nil }
     }
     
     private func sortFolder(_ folder: PakNode) {
@@ -2106,8 +2139,9 @@ final class PakViewModel: NSObject, ObservableObject {
     }
 
     func navigateBack() {
+        pruneNavigationHistory()
         guard let previous = backStack.popLast() else { return }
-        if let current = currentFolder {
+        if let current = currentFolder, let root = pakFile?.root, PakTreeMutation.depth(of: current, in: root) != nil {
             forwardStack.append(current)
         }
         isNavigatingHistory = true
@@ -2116,8 +2150,9 @@ final class PakViewModel: NSObject, ObservableObject {
     }
 
     func navigateForward() {
+        pruneNavigationHistory()
         guard let next = forwardStack.popLast() else { return }
-        if let current = currentFolder {
+        if let current = currentFolder, let root = pakFile?.root, PakTreeMutation.depth(of: current, in: root) != nil {
             backStack.append(current)
         }
         isNavigatingHistory = true
@@ -2127,7 +2162,7 @@ final class PakViewModel: NSObject, ObservableObject {
 
     func navigateToParent() {
         guard let current = currentFolder, let root = pakFile?.root, current !== root else { return }
-        if let parent = findParent(of: current, in: root) {
+        if let parent = parentNode(of: current, in: root) {
             navigate(to: parent)
         }
     }
@@ -2135,15 +2170,6 @@ final class PakViewModel: NSObject, ObservableObject {
     func openSelectedFolder() {
         guard let selected = selectedFile, selected.isFolder else { return }
         navigate(to: selected)
-    }
-
-    private func findParent(of target: PakNode, in node: PakNode) -> PakNode? {
-        guard let children = node.children else { return nil }
-        for child in children {
-            if child === target { return node }
-            if let found = findParent(of: target, in: child) { return found }
-        }
-        return nil
     }
 
     func resetNavigation(to folder: PakNode?) {
@@ -3511,7 +3537,7 @@ private enum PcxPreviewRenderer {
         guard PakPreviewLimits.isSafe(width: width, height: height) else { return nil }
         guard let provider = CGDataProvider(data: rgba as CFData) else { return nil }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
         guard let cgImage = CGImage(
             width: width,
             height: height,
@@ -3724,7 +3750,7 @@ enum TgaPreviewRenderer {
 
         guard let provider = CGDataProvider(data: rgba as CFData) else { return nil }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
         guard let cgImage = CGImage(
             width: width,
             height: height,
@@ -3929,11 +3955,12 @@ enum LmpPreviewRenderer {
     }
 
     private static func readInt32LE(_ data: Data, offset: Int) -> Int? {
-        guard offset + 4 <= data.count else { return nil }
-        return data.withUnsafeBytes { rawBuffer in
-            let value = rawBuffer.load(fromByteOffset: offset, as: Int32.self)
-            return Int(Int32(littleEndian: value))
-        }
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        let b0 = UInt32(data[data.startIndex + offset])
+        let b1 = UInt32(data[data.startIndex + offset + 1]) << 8
+        let b2 = UInt32(data[data.startIndex + offset + 2]) << 16
+        let b3 = UInt32(data[data.startIndex + offset + 3]) << 24
+        return Int(Int32(bitPattern: b0 | b1 | b2 | b3))
     }
 }
 

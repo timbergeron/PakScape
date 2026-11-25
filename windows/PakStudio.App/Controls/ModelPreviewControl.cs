@@ -204,7 +204,11 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         {
             Background = Brushes.Transparent,
         };
-        previewGrid.Children.Add(_usingOpenGl && _glControl is not null ? _glControl : _image);
+        previewGrid.Children.Add(_image);
+        if (_glControl is not null)
+        {
+            previewGrid.Children.Add(_glControl);
+        }
         previewGrid.Children.Add(_hint);
         previewGrid.Children.Add(_skinImage);
         previewGrid.Children.Add(skinControls);
@@ -340,8 +344,12 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         if (_hasRenderedOpenGl ? _session.Advance(elapsed) : true)
         {
             var scale = VisualTreeHelper.GetDpi(_glControl).DpiScaleX;
-            var width = Math.Max(16, (int)Math.Round(_glControl.ActualWidth * scale));
-            var height = Math.Max(16, (int)Math.Round(_glControl.ActualHeight * scale));
+            if (!double.IsFinite(scale) || scale <= 0)
+            {
+                scale = 1.0;
+            }
+            var width = Math.Clamp((int)Math.Round(_glControl.ActualWidth * scale), 16, 4096);
+            var height = Math.Clamp((int)Math.Round(_glControl.ActualHeight * scale), 16, 4096);
             try
             {
                 if (!_session.RenderOpenGl(width, height))
@@ -355,6 +363,7 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
                 PlatformNotSupportedException or InvalidOperationException)
             {
                 _usingOpenGl = false;
+                _glControl.Render -= OpenGlControl_OnRender;
                 _glControl.Visibility = Visibility.Collapsed;
                 _image.Visibility = Visibility.Visible;
                 Hook();
@@ -576,6 +585,10 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
             _skinImage.Visibility = Visibility.Collapsed;
             _skinImage.Source = null;
             _image.Effect = null;
+            if (_glControl is not null)
+            {
+                _glControl.Effect = null;
+            }
             _viewSkinButton.Content = "View skin";
             Focus();
             return;
@@ -598,6 +611,10 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         _skinImage.Source = CreateSkinImage(skin);
         _skinImage.Visibility = Visibility.Visible;
         _image.Effect ??= new BlurEffect { Radius = 14 };
+        if (_glControl is not null)
+        {
+            _glControl.Effect ??= new BlurEffect { Radius = 14 };
+        }
         return true;
     }
 
@@ -716,6 +733,10 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
         }
 
         _disposed = true;
+        if (_glControl is not null)
+        {
+            _glControl.Render -= OpenGlControl_OnRender;
+        }
         Unhook();
         _session.Dispose();
     }

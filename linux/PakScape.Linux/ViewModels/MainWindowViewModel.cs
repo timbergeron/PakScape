@@ -906,13 +906,14 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 try
                 {
-                    if (!await PrepareExportDestinationAsync(directory, item.Name))
+                    var (proceed, replaceExisting) = await ConfirmExportDestinationAsync(directory, item.Name);
+                    if (!proceed)
                     {
                         continue;
                     }
 
                     outputs.Add(await Task.Run(() =>
-                        _fileTransferService.Export(item.Node, directory)));
+                        _fileTransferService.Export(item.Node, directory, replaceExisting)));
                 }
                 catch (Exception exception)
                 {
@@ -933,16 +934,14 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Clears an existing export of the same name so the item keeps its archive name.
-    /// Returns false when the user declines to replace it.
+    /// Confirms whether an existing file or folder should be atomically replaced during export.
     /// </summary>
-    private async Task<bool> PrepareExportDestinationAsync(string directory, string name)
+    private async Task<(bool Proceed, bool ReplaceExisting)> ConfirmExportDestinationAsync(string directory, string name)
     {
         var destination = Path.Combine(directory, name);
-        var isDirectory = Directory.Exists(destination);
-        if (!isDirectory && !File.Exists(destination))
+        if (!Directory.Exists(destination) && !File.Exists(destination))
         {
-            return true;
+            return (true, false);
         }
 
         if (_settings.ConfirmOverwrite &&
@@ -951,19 +950,10 @@ public partial class MainWindowViewModel : ObservableObject
                 $"'{name}' already exists in this folder. Do you want to replace it?",
                 "Replace"))
         {
-            return false;
+            return (false, false);
         }
 
-        if (isDirectory)
-        {
-            Directory.Delete(destination, recursive: true);
-        }
-        else
-        {
-            File.Delete(destination);
-        }
-
-        return true;
+        return (true, true);
     }
 
     [RelayCommand(CanExecute = nameof(CanSaveImageAs))]
@@ -1349,6 +1339,7 @@ public partial class MainWindowViewModel : ObservableObject
             NotifyNavigationStateChanged();
             return;
         }
+        NotifyNavigationStateChanged();
     }
 
     [RelayCommand]
@@ -1368,6 +1359,7 @@ public partial class MainWindowViewModel : ObservableObject
             NotifyNavigationStateChanged();
             return;
         }
+        NotifyNavigationStateChanged();
     }
 
     [RelayCommand]

@@ -69,7 +69,9 @@ public static class ImageFormatConverter
         {
             cleaned = $"texture{fallbackIndex + 1}";
         }
-        if (ReservedFileStems.Contains(cleaned))
+        var periodIndex = cleaned.IndexOf('.');
+        var baseName = (periodIndex >= 0 ? cleaned[..periodIndex] : cleaned).TrimEnd(' ');
+        if (ReservedFileStems.Contains(baseName))
         {
             cleaned = "_" + cleaned;
         }

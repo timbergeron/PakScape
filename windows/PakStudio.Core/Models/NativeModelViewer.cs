@@ -118,6 +118,7 @@ public sealed class NativeModelViewer : IDisposable
 
         var errorBuffer = new byte[ErrorBufferSize];
         SafeModelHandle? model = null;
+        SafeModelViewHandle? view = null;
         try
         {
             model = NativeMethods.ModelCreate(
@@ -135,10 +136,11 @@ public sealed class NativeModelViewer : IDisposable
                         : message);
             }
 
-            var view = NativeMethods.ViewCreate(model);
+            view = NativeMethods.ViewCreate(model);
             if (view.IsInvalid)
             {
                 view.Dispose();
+                view = null;
                 throw new InvalidOperationException("The model viewer could not be started.");
             }
 
@@ -146,11 +148,13 @@ public sealed class NativeModelViewer : IDisposable
         }
         catch (Exception exception) when (IsMissingBackend(exception))
         {
+            view?.Dispose();
             model?.Dispose();
             throw MissingBackend(exception);
         }
         catch
         {
+            view?.Dispose();
             model?.Dispose();
             throw;
         }

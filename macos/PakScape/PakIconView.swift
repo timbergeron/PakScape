@@ -98,7 +98,9 @@ private final class PakIconCollectionView: NSCollectionView {
         let point = convert(event.locationInWindow, from: nil)
         if let indexPath = indexPathForItem(at: point) {
             if !selectionIndexPaths.contains(indexPath) {
+                deselectAll(nil)
                 selectItems(at: [indexPath], scrollPosition: [])
+                delegate?.collectionView?(self, didSelectItemsAt: [indexPath])
             }
             if let menu = contextMenuProvider?(indexPath) {
                 return menu
@@ -509,6 +511,7 @@ struct PakIconView: NSViewRepresentable {
 
             let indexPath = IndexPath(item: match, section: 0)
             let set = Set([indexPath])
+            collectionView.deselectAll(nil)
             collectionView.selectItems(at: set, scrollPosition: .centeredVertically)
             collectionView.scrollToItems(at: set, scrollPosition: .centeredVertically)
             updateSelection(from: collectionView)
@@ -619,6 +622,17 @@ struct PakIconView: NSViewRepresentable {
             infoItem.target = self
             infoItem.representedObject = node
             menu.addItem(infoItem)
+
+            if parent.viewModel.canPlayDemoInBrowser(node) {
+                let playItem = NSMenuItem(
+                    title: "Play Demo in Browser…",
+                    action: #selector(playDemoInBrowser(_:)),
+                    keyEquivalent: ""
+                )
+                playItem.target = self
+                playItem.representedObject = node
+                menu.addItem(playItem)
+            }
 
             if parent.viewModel.canSaveImageAs(node) {
                 let saveAsItem = NSMenuItem(title: "Save As", action: nil, keyEquivalent: "")
@@ -748,6 +762,11 @@ struct PakIconView: NSViewRepresentable {
             parent.onGetInfo(node)
         }
 
+        @objc private func playDemoInBrowser(_ sender: NSMenuItem) {
+            guard let node = sender.representedObject as? PakNode else { return }
+            parent.viewModel.playDemoInBrowser(node)
+        }
+
         @objc private func saveImageAs(_ sender: NSMenuItem) {
             guard let request = sender.representedObject as? PakImageSaveRequest else { return }
             parent.viewModel.saveImageAs(request.node, format: request.format)
@@ -798,7 +817,9 @@ struct PakIconView: NSViewRepresentable {
                   let collectionView = collectionView,
                   let item = collectionView.item(at: indexPath) as? PakIconItem else { return }
 
+            collectionView.deselectAll(nil)
             collectionView.selectItems(at: [indexPath], scrollPosition: [])
+            updateSelection(from: collectionView)
             
             // Use a work item to be consistent with other rename paths
             let workItem = DispatchWorkItem { [weak self] in
@@ -840,30 +861,30 @@ struct PakIconView: NSViewRepresentable {
             let index = textField.tag
             guard index >= 0, index < parent.nodes.count else { return }
 
-            if let movement = obj.userInfo?[NSText.movementUserInfoKey] as? Int,
-               movement == NSCancelTextMovement {
-                let node = parent.nodes[index]
-                textField.stringValue = node.name
-                let indexPath = IndexPath(item: index, section: 0)
+            let node = parent.nodes[index]
+            let indexPath = IndexPath(item: index, section: 0)
+            defer {
                 if let item = collectionView.item(at: indexPath) as? PakIconItem {
                     item.endRenaming()
                 }
+            }
+
+            if let movement = obj.userInfo?[NSText.movementUserInfoKey] as? Int,
+               movement == NSCancelTextMovement {
+                textField.stringValue = node.name
                 return
             }
 
             let newName = textField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !newName.isEmpty else { return }
+            guard !newName.isEmpty else {
+                textField.stringValue = node.name
+                return
+            }
 
-            let node = parent.nodes[index]
             guard newName != node.name else { return }
 
             if !parent.viewModel.rename(node: node, to: newName) {
                 textField.stringValue = node.name
-            }
-
-            let indexPath = IndexPath(item: index, section: 0)
-            if let item = collectionView.item(at: indexPath) as? PakIconItem {
-                item.endRenaming()
             }
         }
     }
@@ -966,7 +987,6 @@ final class PakIconItem: NSCollectionViewItem {
     private var iconHeightConstraint: NSLayoutConstraint!
     private var audioPreviewButtonWidthConstraint: NSLayoutConstraint!
     private var audioPreviewButtonHeightConstraint: NSLayoutConstraint!
-    private var hoverTrackingArea: NSTrackingArea?
     private var isHovered = false
     private var canPreviewAudio = false
     private var audioPreviewState = PakViewModel.AudioPreviewVisualState.inactive
@@ -1043,7 +1063,6 @@ final class PakIconItem: NSCollectionViewItem {
             userInfo: nil
         )
         view.addTrackingArea(trackingArea)
-        hoverTrackingArea = trackingArea
     }
 
     override func prepareForReuse() {

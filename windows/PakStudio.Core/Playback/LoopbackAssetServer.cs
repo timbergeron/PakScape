@@ -196,6 +196,10 @@ public sealed class LoopbackAssetServer : IDisposable
                 }
                 if (!_entries.TryGetValue(path, out var entry) || entry.Expires <= DateTimeOffset.UtcNow)
                 {
+                    if (entry is not null)
+                    {
+                        _entries.TryRemove(path, out _);
+                    }
                     await WriteAsync(stream, "404 Not Found", null, token).ConfigureAwait(false);
                     return;
                 }
@@ -214,6 +218,10 @@ public sealed class LoopbackAssetServer : IDisposable
             catch (OperationCanceledException)
             {
                 // The handoff was stopped while a request was in flight.
+            }
+            catch (ObjectDisposedException)
+            {
+                // The server was stopped while a request was in flight.
             }
             catch (SocketException)
             {
@@ -269,15 +277,19 @@ public sealed class LoopbackAssetServer : IDisposable
         header.Append("HTTP/1.1 ").Append(status).Append("\r\n");
         header.Append("Access-Control-Allow-Origin: ").Append(DemoPlaybackHandoff.PlayerOrigin).Append("\r\n");
         header.Append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n");
+        header.Append("Access-Control-Allow-Private-Network: true\r\n");
         header.Append("Cache-Control: no-store\r\n");
         header.Append("X-Content-Type-Options: nosniff\r\n");
         if (contentLength is not null)
         {
             header.Append("Content-Type: application/octet-stream\r\n");
         }
-        header.Append("Content-Length: ")
-            .Append((contentLength ?? body?.Length ?? 0).ToString(CultureInfo.InvariantCulture))
-            .Append("\r\n");
+        if (!status.StartsWith("204", StringComparison.Ordinal))
+        {
+            header.Append("Content-Length: ")
+                .Append((contentLength ?? body?.Length ?? 0).ToString(CultureInfo.InvariantCulture))
+                .Append("\r\n");
+        }
         header.Append("Connection: close\r\n\r\n");
 
         await stream.WriteAsync(Encoding.Latin1.GetBytes(header.ToString()), token).ConfigureAwait(false);

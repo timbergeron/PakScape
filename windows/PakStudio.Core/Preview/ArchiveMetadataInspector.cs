@@ -780,35 +780,54 @@ public static partial class ArchiveMetadataInspector
             return [];
         }
         var cursor = 2;
-        while (cursor + 8 < data.Length)
+        while (cursor < data.Length)
         {
             if (data[cursor] != 0xff)
             {
+                break;
+            }
+            while (cursor < data.Length && data[cursor] == 0xff)
+            {
                 cursor++;
+            }
+            if (cursor >= data.Length)
+            {
+                break;
+            }
+            var marker = data[cursor++];
+            if (marker is 0xd8 or 0x01 || marker is >= 0xd0 and <= 0xd7)
+            {
                 continue;
             }
-            var marker = data[cursor + 1];
+            if (marker is 0xda or 0xd9 || cursor + 2 > data.Length)
+            {
+                break;
+            }
+            var length = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor, 2));
+            if (length < 2 || cursor + length > data.Length)
+            {
+                break;
+            }
             if (marker is 0xc0 or 0xc1 or 0xc2 or 0xc3 or 0xc5 or 0xc6 or 0xc7 or 0xc9 or 0xca or 0xcb or 0xcd or 0xce or 0xcf)
             {
-                var height = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor + 5, 2));
-                var width = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor + 7, 2));
+                if (length < 7)
+                {
+                    break;
+                }
+                var height = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor + 3, 2));
+                var width = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor + 5, 2));
+                if (!SafeDimensions(width, height))
+                {
+                    break;
+                }
                 return
                 [
                     Detail("Format", "JPEG image"),
                     Detail("Dimensions", Dimensions(width, height)),
-                    Detail("Precision", $"{data[cursor + 4]} bits per component"),
+                    Detail("Precision", $"{data[cursor + 2]} bits per component"),
                 ];
             }
-            if (cursor + 4 > data.Length)
-            {
-                break;
-            }
-            var length = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(cursor + 2, 2));
-            if (length < 2 || cursor + 2 + length > data.Length)
-            {
-                break;
-            }
-            cursor += 2 + length;
+            cursor += length;
         }
         return [Detail("Format", "JPEG image")];
     }
@@ -826,14 +845,21 @@ public static partial class ArchiveMetadataInspector
     {
         if (data.Length < 30 || !HasAscii(data, 0, "BM") ||
             !TryInt32(data, 18, out var width) ||
-            !TryInt32(data, 22, out var rawHeight))
+            !TryInt32(data, 22, out var rawHeight) ||
+            width == int.MinValue || rawHeight == int.MinValue)
+        {
+            return [];
+        }
+        var absWidth = Math.Abs(width);
+        var absHeight = Math.Abs(rawHeight);
+        if (!SafeDimensions(absWidth, absHeight))
         {
             return [];
         }
         return
         [
             Detail("Format", "Windows bitmap image"),
-            Detail("Dimensions", Dimensions(Math.Abs(width), Math.Abs(rawHeight))),
+            Detail("Dimensions", Dimensions(absWidth, absHeight)),
             Detail("Color Depth", $"{U16(data, 28)}-bit"),
         ];
     }
@@ -852,6 +878,10 @@ public static partial class ArchiveMetadataInspector
         {
             var id = Ascii(data, cursor, 4);
             var size = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(cursor + 4, 4));
+            if (id == "data")
+            {
+                audioBytes = size;
+            }
             if (size > int.MaxValue || cursor + 8L + size > data.Length)
             {
                 break;
@@ -863,10 +893,6 @@ public static partial class ArchiveMetadataInspector
                 byteRate = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(cursor + 16, 4));
                 details.Add(Detail("Channels", channels == 1 ? "Mono" : channels == 2 ? "Stereo" : $"{channels} channels"));
                 details.Add(Detail("Sample Rate", $"{sampleRate:N0} Hz"));
-            }
-            else if (id == "data")
-            {
-                audioBytes = size;
             }
             cursor += 8 + (int)size + ((int)size & 1);
         }
@@ -919,7 +945,8 @@ public static partial class ArchiveMetadataInspector
             details.Add(Detail("Bit Rate", $"{bitrate} kbps"));
             details.Add(Detail("Sample Rate", $"{sampleRate:N0} Hz"));
             details.Add(Detail("Channels", channelMode == 3 ? "Mono" : "Stereo"));
-            details.Add(Detail("Duration", FormatDuration((double)fileSize * 8 / (bitrate * 1000))));
+            var audioBytes = Math.Max(0, fileSize - cursor);
+            details.Add(Detail("Duration", FormatDuration((double)audioBytes * 8 / (bitrate * 1000))));
             break;
         }
         return details;
@@ -1073,10 +1100,17 @@ public static partial class ArchiveMetadataInspector
 
     private static string FormatDuration(double seconds)
     {
-        var duration = TimeSpan.FromSeconds(Math.Max(0, Math.Round(seconds)));
-        return duration.TotalHours >= 1
-            ? duration.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
-            : duration.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+        if (!double.IsFinite(seconds) || seconds <= 0)
+        {
+            return "0:00";
+        }
+        var totalSeconds = (long)Math.Min(Math.Round(seconds), 359_999_999d);
+        var hours = totalSeconds / 3_600;
+        var minutes = (totalSeconds % 3_600) / 60;
+        var secs = totalSeconds % 60;
+        return hours >= 1
+            ? string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}:{2:00}", hours, minutes, secs)
+            : string.Format(CultureInfo.InvariantCulture, "{0}:{1:00}", minutes, secs);
     }
 
     private static string TextFormat(string extension) => extension switch

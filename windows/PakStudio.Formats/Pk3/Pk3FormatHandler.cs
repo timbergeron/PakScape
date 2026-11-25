@@ -181,7 +181,16 @@ public class Pk3FormatHandler : IArchiveFormatHandler
         {
             if (File.Exists(temporaryPath))
             {
-                File.Delete(temporaryPath);
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
             }
         }
 
@@ -358,8 +367,13 @@ public class Pk3FormatHandler : IArchiveFormatHandler
             return;
         }
 
-        var utc = DateTime.SpecifyKind(modifiedUtc.Value, DateTimeKind.Utc);
-        entry.LastWriteTime = new DateTimeOffset(utc);
+        var local = DateTime.SpecifyKind(modifiedUtc.Value, DateTimeKind.Utc).ToLocalTime();
+        if (local.Year is < 1980 or > 2107)
+        {
+            return;
+        }
+
+        entry.LastWriteTime = new DateTimeOffset(local);
     }
 
     private static string CombinePath(string parentPath, string name)

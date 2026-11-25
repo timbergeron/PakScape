@@ -1,58 +1,17 @@
 # Changelog
 
-- Windows now ships as a single portable `PakScape.exe` with the .NET runtime
-  and native preview libraries bundled, replacing the installer. File
-  associations are registered from inside the app.
-
-- Move one or more archive items by dragging them onto a folder in the main
-  pane or sidebar on macOS, Windows, and Linux. The target folder is
-  highlighted while dragging, and moved items keep their on-screen order. Undo
-  restores the whole selection.
-- Files dragged in from Finder, Explorer, or the Linux file manager import into
-  the folder under the pointer, including sidebar folders.
-- Linux can now drag items out of the archive from every view, not only
-  Details, and pressing a selected item no longer drops the rest of a
-  multi-item selection before the drag starts.
-- Fixed Linux icon views not drawing the selected item's border.
-
-- Added interactive IQM v2 model previews with embedded skeletal animations
-  and archive texture lookup on macOS, Windows, and Linux.
-
-- Fixed Windows drag-out losing a multi-item selection when pressing a selected
-  file or folder, so the whole selection can be copied to the desktop or Explorer.
-
-- Added duplicate-item prompts when dragging, adding, or pasting files from disk:
-  Keep Both, Stop, or Replace on macOS; Keep Both, Skip, Cancel, or Replace
-  on Windows and Linux. Replacement preserves undo history and only removes
-  the original after the incoming item is read successfully.
-
-- Added Windows and Linux click-pause-click inline rename on an already-selected
-  item's name, matching macOS and the system file managers.
-- Added Linux Undo/Redo parity with bounded history for archive additions, pastes,
-  moves, folder creation, renames, and deletion, including saved-revision tracking.
-- Made Linux contextual conversion menus file-specific and removed the generic
-  contextual Save As submenu.
-- Expanded Linux search from the current folder to every archive path, with
-  metadata, multi-term, compact-text, and wildcard matching.
-- Added Linux **File > Open PAK Folder** integration through the desktop's
-  default file manager.
-- Added modeless Linux Get Info windows with multi-selection support and shared
-  format metadata, available from context menus and `Alt+Enter`.
-- Added Linux contextual Add Files, Add Folder, and New Folder actions that
-  target the selected folder.
-- Replaced Linux's rename prompt with inline rename across all four views and
-  added three-level Large Icons zoom controls.
-- Added Linux interactive six-face skybox preview with drag look, wheel zoom,
-  bounded decoding, and view reset.
-- Added Linux multi-window document support with isolated per-window state,
-  last-window shutdown, duplicate-open activation, and `Ctrl+W` close behavior.
-
 Notable user-visible changes are documented here.
 
 ## Unreleased
 
 ### Fixed
 
+- Linux can now drag items out of the archive from every view, not only
+  Details, and pressing a selected item no longer drops the rest of a
+  multi-item selection before the drag starts.
+- Fixed Linux icon views not drawing the selected item's border.
+- Fixed Windows drag-out losing a multi-item selection when pressing a selected
+  file or folder, so the whole selection can be copied to the desktop or Explorer.
 - Windows replacement exports prepare the complete output before replacing the
   original; Windows and Linux exports reject missing file payloads.
 - Replacement imports on every platform validate the resulting archive's entry
@@ -90,6 +49,35 @@ Notable user-visible changes are documented here.
 
 ### Added
 
+- Move one or more archive items by dragging them onto a folder in the main
+  pane or sidebar on macOS, Windows, and Linux. The target folder is
+  highlighted while dragging, and moved items keep their on-screen order. Undo
+  restores the whole selection.
+- Files dragged in from Finder, Explorer, or the Linux file manager import into
+  the folder under the pointer, including sidebar folders.
+- Interactive IQM v2 model previews with embedded skeletal animations and
+  archive texture lookup on macOS, Windows, and Linux.
+- Duplicate-item prompts when dragging, adding, or pasting files from disk:
+  Keep Both, Stop, or Replace on macOS; Keep Both, Skip, Cancel, or Replace
+  on Windows and Linux. Replacement preserves undo history and only removes
+  the original after the incoming item is read successfully.
+- Windows and Linux click-pause-click inline rename on an already-selected
+  item's name, matching macOS and the system file managers.
+- Linux Undo/Redo parity with bounded history for archive additions, pastes,
+  moves, folder creation, renames, and deletion, including saved-revision tracking.
+- Linux search expanded from the current folder to every archive path, with
+  metadata, multi-term, compact-text, and wildcard matching.
+- Linux **File > Open PAK Folder** integration through the desktop's default
+  file manager.
+- Modeless Linux Get Info windows with multi-selection support and shared
+  format metadata, available from context menus and `Alt+Enter`.
+- Linux contextual Add Files, Add Folder, and New Folder actions that target
+  the selected folder, plus inline rename across all four views and three-level
+  Large Icons zoom controls.
+- Linux interactive six-face skybox preview with drag look, wheel zoom, bounded
+  decoding, and view reset.
+- Linux multi-window document support with isolated per-window state,
+  last-window shutdown, duplicate-open activation, and `Ctrl+W` close behavior.
 - Cross-platform read/write support for KEX Engine `.kpf` resource archives,
   including document creation, native file associations, and safe ZIP validation.
 - macOS BSP level previews now open fitted to the panel instead of running under
@@ -101,7 +89,6 @@ Notable user-visible changes are documented here.
 - Windows regression tests for unsafe paths, unsupported PAK names, and atomic replacement.
 - Archive-wide Windows search now matches names, full paths, types, metadata, compact names, and wildcard patterns.
 - Windows Undo and Redo retain up to 50 archive mutations while tracking the last saved revision.
-- A self-contained Windows installer bundles the native preview libraries and registers PakScape as a PAK/PK3 opener.
 - Native Windows PK3 read/write support with path, symlink, duplicate, and expanded-size validation.
 - Windows build-and-test coverage in GitHub Actions.
 - Registered macOS Finder Services and an app Settings window.
@@ -128,7 +115,7 @@ Notable user-visible changes are documented here.
 - "Play Demo in Browser…" hands a `.dem` to the q1tools web player, along with the open archive when it holds the demo's maps. The demo is not uploaded: PakScape publishes it on a loopback socket under an unguessable path that expires, and the browser fetches it back from this machine. Double-clicking a demo plays it too, instead of handing the file to an application that cannot open it.
 - Get Info on macOS opens in its own window instead of a centered sheet, so the archive stays usable behind it and several items can be compared side by side. Each window is placed off the top-left of its archive window and cascades from the last one, a second Get Info on the same item brings its window forward, and Escape, Return, or Command-W closes it. Windows for items deleted from the archive close themselves.
 - Get Info on macOS and the details pane on Windows and Linux now say what a file is for, not only what format it is. `progs.dat` and the other compiled QuakeC programs report their version, progdefs CRC, function and statement counts, entity field count, and string size; `end1.bin` and `end2.bin` are read as the 80 × 25 DOS text screens the DOS release printed on exit, headline included; and `quake.rc`, `default.cfg`, `config.cfg`, `autoexec.cfg`, `progs.src`, `palette.lmp`, `colormap.lmp`, `pop.lmp`, `gfx.wad`, and a dozen other well-known names and extensions each carry a line explaining what they do. The sentence stays out of the narrow details column, which keeps showing counts.
-- `.loc` and `.src` files preview as text, and `.rc` scripts are named as Quake console scripts.
+- `.rc` scripts are named as Quake console scripts.
 - BSP brush models — the ammo boxes, health kits, and prefab props Quake stores as `.bsp` — open in the model viewer on macOS, Windows, and Linux, textured from the faces and textures in the file itself. They are told apart from playable levels by content rather than by the `b_` naming habit: a brush model is a BSP with one hull, no visibility data, and no spawn point. Levels keep their flat overview preview.
 - `.spr` and `.spr32` sprites open in the model viewer on macOS, Windows, and Linux, playing every frame at the intervals stored in the file as a fullbright card the camera starts square to and can still be orbited. Frame groups and eight-way angled frames are unrolled into the same flipbook, and a sprite the viewer cannot read — a Half-Life sprite, for one — still falls back to its flat first frame.
 - Multi-frame MDL and MD3 models animate in the model viewer, with a play/pause control and speeds from 0.25× to 4× on macOS, Windows, and Linux.
@@ -143,6 +130,11 @@ Notable user-visible changes are documented here.
 
 ### Changed
 
+- Windows now ships as a single portable `PakScape.exe` with the .NET runtime
+  and native preview libraries bundled, replacing the installer. File
+  associations are registered from inside the app.
+- Linux contextual conversion menus are now file-specific, removing the generic
+  contextual Save As submenu.
 - Audio preview thumbnails now use a warm rust/olive/grey gradient in place of
   the previous purple-to-blue one on Windows, Linux, and macOS.
 - Model previews no longer draw a contact shadow beneath the model.

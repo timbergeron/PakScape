@@ -18,6 +18,7 @@ final class PakItemInfoPresenter: NSObject {
     static let shared = PakItemInfoPresenter()
 
     private var windows: [UUID: NSWindow] = [:]
+    private var windowOwners: [UUID: ObjectIdentifier] = [:]
     private var lastTopLeft: CGPoint?
 
     func show(info: PakItemInfo, viewModel: PakViewModel) {
@@ -49,13 +50,15 @@ final class PakItemInfoPresenter: NSObject {
 
         place(window, besides: NSApp.keyWindow ?? NSApp.mainWindow)
         windows[info.id] = window
+        windowOwners[info.id] = ObjectIdentifier(viewModel)
         window.makeKeyAndOrderFront(nil)
     }
 
     /// Closes the windows of items the archive no longer holds, as Finder does on a delete.
-    func closeWindows(missingFrom root: PakNode) {
+    func closeWindows(missingFrom root: PakNode, for viewModel: PakViewModel) {
         guard !windows.isEmpty else { return }
 
+        let ownerID = ObjectIdentifier(viewModel)
         var live: Set<UUID> = []
         var pending = [root]
         while let node = pending.popLast() {
@@ -63,7 +66,7 @@ final class PakItemInfoPresenter: NSObject {
             pending.append(contentsOf: node.children ?? [])
         }
 
-        for (id, window) in windows where !live.contains(id) {
+        for (id, window) in windows where windowOwners[id] == ownerID && !live.contains(id) {
             window.close()
         }
     }
@@ -93,7 +96,11 @@ extension PakItemInfoPresenter: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow else { return }
 
-        windows = windows.filter { $0.value !== closing }
+        let removedIDs = windows.compactMap { $0.value === closing ? $0.key : nil }
+        for id in removedIDs {
+            windows.removeValue(forKey: id)
+            windowOwners.removeValue(forKey: id)
+        }
         /* The next window starts the cascade over once the last one has gone. */
         if windows.isEmpty {
             lastTopLeft = nil

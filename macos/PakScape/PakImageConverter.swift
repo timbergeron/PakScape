@@ -107,7 +107,7 @@ enum PakImageConverter {
         case "tga":
             image = TgaPreviewRenderer.renderImage(data: data)
         default:
-            image = NSImage(data: data)
+            image = NativeImagePreviewRenderer.renderImage(data: data)
         }
 
         guard let image else {
@@ -120,6 +120,9 @@ enum PakImageConverter {
     static func convert(image: NSImage, to format: PakImageFormat) throws -> Data {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw PakImageConversionError.invalidImage
+        }
+        guard PakPreviewLimits.isSafe(width: cgImage.width, height: cgImage.height) else {
+            throw PakImageConversionError.imageTooLarge
         }
 
         switch format {

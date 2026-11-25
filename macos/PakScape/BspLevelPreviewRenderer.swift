@@ -263,7 +263,8 @@ enum BspLevelPreviewRenderer {
                   let y = readFloat32LE(data, offset: base + 4),
                   let z = readFloat32LE(data, offset: base + 8),
                   x.isFinite, y.isFinite, z.isFinite else {
-                continue
+                // Reject rather than skipping so subsequent vertex indices never shift.
+                return []
             }
 
             vertices.append(Vertex(x: Double(x), y: Double(y), z: Double(z)))
@@ -1067,7 +1068,7 @@ enum BspLevelPreviewRenderer {
         for scalar in string.unicodeScalars {
             hash = ((hash << 5) &- hash) &+ Int(scalar.value)
         }
-        return abs(hash)
+        return hash & Int.max
     }
 
     private static func asciiString(_ data: Data, offset: Int, length: Int) -> String {
