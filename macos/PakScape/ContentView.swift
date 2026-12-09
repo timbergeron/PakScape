@@ -31,6 +31,10 @@ struct ContentView: View {
     @AppStorage(PakScapePreferencesKey.textSize) private var textSize = 13.0
     @AppStorage(PakScapePreferencesKey.quickLookOnSelection) private var quickLookOnSelection = false
     @StateObject private var model: PakViewModel
+    /* Paste enablement depends on the clipboard, which changes outside this app.
+     * Observing the watcher is what re-evaluates this body, and with it the
+     * PakCommands snapshot the Edit menu validates against. */
+    @ObservedObject private var pasteboardWatcher = PasteboardWatcher.shared
     @State private var selectedFileIDs: Set<PakNode.ID> = [] // Selection in the detail table (supports multi-select)
     @State private var detailViewStyle: DetailViewStyle = .list
     @State private var sidebarDropTargetID: PakNode.ID?

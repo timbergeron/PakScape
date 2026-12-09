@@ -10,8 +10,21 @@ extension UserDefaults {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let closeAlwaysConfirmsChangesKey = "NSCloseAlwaysConfirmsChanges"
     private let maximumVisibleDockRecents = 5
     private var appearanceObservation: NSKeyValueObservation?
+
+    /*
+     * Left alone, macOS writes an edited document to disk when its window closes
+     * and says nothing, unless the user has turned on "Ask to keep changes when
+     * closing documents". Saving an archive rewrites the whole file, so PakScape
+     * asks first: AppKit reads this key before it decides, and registering it
+     * rather than writing it keeps the user's own setting, in this app or system
+     * wide, ahead of ours.
+     */
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [Self.closeAlwaysConfirmsChangesKey: true])
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Watched here rather than from the Settings picker so the choice reaches

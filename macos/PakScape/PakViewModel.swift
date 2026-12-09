@@ -145,10 +145,13 @@ final class PakViewModel: NSObject, ObservableObject {
         !selectedNodes.isEmpty
     }
 
+    /* Reads the watcher's cached answer rather than the pasteboard: SwiftUI
+     * evaluates this for every Edit menu and context menu pass, and the watcher is
+     * also what makes those passes happen after the clipboard changes. */
     var canPaste: Bool {
         guard isEditable, currentFolder != nil else { return false }
         if clipboard != nil { return true }
-        return !pasteboardFileURLs().isEmpty
+        return PasteboardWatcher.shared.containsFileURLs
     }
 
     init(pakFile: PakFile?, isEditable: Bool = true) {
@@ -932,6 +935,8 @@ final class PakViewModel: NSObject, ObservableObject {
                 pasteboardChangeCount: NSPasteboard.general.changeCount,
                 sourceModel: isCut ? self : nil
             )
+            // This app just wrote the pasteboard, so take the new count now.
+            PasteboardWatcher.shared.refresh()
         } catch {
             let alert = NSAlert(error: error)
             alert.alertStyle = .warning

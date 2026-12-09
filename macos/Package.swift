@@ -33,6 +33,7 @@ let package = Package(
                 "PakQuickLook.swift",
                 "PakViewModel.swift",
                 "PakScape-Bridging-Header.h",
+                "PasteboardWatcher.swift",
                 "PreferencesView.swift",
                 "QuakeModelViewer.swift",
                 "SidebarSplit.swift",

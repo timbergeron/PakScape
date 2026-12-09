@@ -6,6 +6,11 @@ Notable user-visible changes are documented here.
 
 ### Fixed
 
+- macOS pastes files copied in Finder again. The paste command's enabled state
+  was read only while a window redrew, so a file copied while PakScape sat in
+  the background left Edit > Paste, and with it Command-V, switched off until
+  something else in the window changed. PakScape now follows the clipboard's
+  change count and revalidates when it is activated.
 - Grouped sprite frames now play at Quake's own pace on every platform: an SPR
   group's intervals are cumulative timestamps, so each member is shown for the
   step up from the one before it rather than for the whole stamp.
@@ -161,6 +166,11 @@ Notable user-visible changes are documented here.
 
 ### Changed
 
+- Closing an edited archive on macOS asks whether to save it. macOS otherwise
+  writes the file and says nothing unless "Ask to keep changes when closing
+  documents" is on, and saving an archive rewrites the whole file, so PakScape
+  now asks by default; a setting of your own, in this app or system wide, still
+  wins.
 - Windows now ships as a single portable `PakScape.exe` with the .NET runtime
   and native preview libraries bundled, replacing the installer. File
   associations are registered from inside the app.
