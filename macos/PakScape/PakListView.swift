@@ -728,6 +728,8 @@ struct PakListView: NSViewRepresentable {
             guard row >= 0, row < parent.nodes.count else { return nil }
             let node = parent.nodes[row]
 
+            // The menu reads canPaste, so bring the clipboard state up to date first.
+            PasteboardWatcher.shared.refresh()
             let menu = NSMenu()
             let openItem = NSMenuItem(title: "Open", action: #selector(openFromMenu(_:)), keyEquivalent: "")
             openItem.target = self

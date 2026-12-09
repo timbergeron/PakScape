@@ -972,6 +972,7 @@ private extension ContentView {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        PasteboardWatcher.shared.refresh()
     }
 
     func presentAddFilesPanel(target folder: PakNode?) {

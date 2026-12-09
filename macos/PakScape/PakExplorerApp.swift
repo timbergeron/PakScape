@@ -16,14 +16,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /*
      * Left alone, macOS writes an edited document to disk when its window closes
-     * and says nothing, unless the user has turned on "Ask to keep changes when
-     * closing documents". Saving an archive rewrites the whole file, so PakScape
-     * asks first: AppKit reads this key before it decides, and registering it
-     * rather than writing it keeps the user's own setting, in this app or system
-     * wide, ahead of ours.
+     * and says nothing, unless "Ask to keep changes when closing documents" is on.
+     * Saving an archive rewrites the whole file, so PakScape always asks first.
+     * AppKit reads this key before it decides. A registered default would lose to
+     * the false that System Settings stores once that option has been turned on
+     * and off again, so the key goes in the argument domain, which is searched
+     * first and is never written to disk.
      */
     func applicationWillFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: [Self.closeAlwaysConfirmsChangesKey: true])
+        let defaults = UserDefaults.standard
+        let domain = UserDefaults.argumentDomain
+        var arguments = defaults.volatileDomain(forName: domain)
+        arguments[Self.closeAlwaysConfirmsChangesKey] = true
+        defaults.removeVolatileDomain(forName: domain)
+        defaults.setVolatileDomain(arguments, forName: domain)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

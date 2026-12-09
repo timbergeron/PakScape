@@ -50,7 +50,7 @@ The tests cover round trips, malformed and duplicate paths, traversal attempts, 
 
 ## Platform integration
 
-The app uses sandbox-approved file access, native document windows, Quick Look, default-application previews, and Finder Services. SwiftUI's reference-document lifecycle owns saving, Save As, edited-window state, close confirmation, read-only state, and standard Undo and Redo. Closing an edited archive always confirms: the app registers `NSCloseAlwaysConfirmsChanges`, so the save prompt appears even where macOS would autosave the document and close in silence, while a value the user sets keeps precedence. File drops use typed Transferable URLs. Select one or more archive items and press Space to open a Finder-style Quick Look preview. Select one item and press Command-I to inspect its archive path, kind, size, and folder contents.
+The app uses sandbox-approved file access, native document windows, Quick Look, default-application previews, and Finder Services. SwiftUI's reference-document lifecycle owns saving, Save As, edited-window state, close confirmation, read-only state, and standard Undo and Redo. Closing an edited archive always confirms: the app sets `NSCloseAlwaysConfirmsChanges` in the argument domain at launch, so the save prompt appears even where macOS would autosave the document and close in silence. File drops use typed Transferable URLs. Select one or more archive items and press Space to open a Finder-style Quick Look preview. Select one item and press Command-I to inspect its archive path, kind, size, and folder contents.
 
 Inline audio preview uses PakScape's shared native player for the same formats as QSS-M: `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`, `.it`, `.s3m`, `.xm`, `.mod`, and `.umx`.
 

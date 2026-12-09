@@ -878,7 +878,7 @@ final class PakViewModel: NSObject, ObservableObject {
             }
 
             if isSameDocumentMove, templates.isEmpty {
-                clipboard = nil
+                consumeCutPayload(payload)
                 selectedNodes = residents
                 selectedFile = residents.first
                 return residents
@@ -903,7 +903,7 @@ final class PakViewModel: NSObject, ObservableObject {
             notifyDocumentChanged()
 
             if payload.isCut {
-                clipboard = nil
+                consumeCutPayload(payload)
             }
 
             selectedNodes = residents + inserted
@@ -915,6 +915,19 @@ final class PakViewModel: NSObject, ObservableObject {
         guard !urls.isEmpty else { return [] }
         let inserted = pasteFileURLs(urls, into: destination)
         return inserted
+    }
+
+    /* A cut is used up by its paste, as in Finder. The pasteboard still holds the
+     * copies exported for Finder, though, and while it does Paste stays enabled and
+     * a second paste imports those copies as duplicates. Clear it as well, unless
+     * something else has written to it since the cut. */
+    private func consumeCutPayload(_ payload: ClipboardPayload) {
+        clipboard = nil
+        let pasteboard = NSPasteboard.general
+        if pasteboard.changeCount == payload.pasteboardChangeCount {
+            pasteboard.clearContents()
+        }
+        PasteboardWatcher.shared.refresh()
     }
 
     private func createClipboard(isCut: Bool) {

@@ -10,20 +10,21 @@ import Combine
  * that did hold files.
  *
  * Watching the change count fixes that: the count moves on every pasteboard
- * write, so publishing it whenever the app is activated, a window becomes key, or
- * a short poll notices a write while the app is frontmost makes the paste
- * commands revalidate. The file-URL test is cached alongside the count so each
- * command evaluation reads a stored flag instead of the pasteboard itself.
+ * write, so checking it whenever the app is activated, a window becomes key, a
+ * menu is built, or a short poll fires while the app is frontmost catches every
+ * write. Only a change in whether the clipboard holds files is published, since
+ * that is all the paste commands depend on: copying text elsewhere must not
+ * re-render, and so reload, every open archive window. Each command evaluation
+ * then reads the stored flag instead of the pasteboard itself.
  */
 final class PasteboardWatcher: NSObject, ObservableObject {
     static let shared = PasteboardWatcher()
 
     /// True when the general pasteboard holds at least one file URL.
-    private(set) var containsFileURLs = PasteboardWatcher.holdsFileURLs(NSPasteboard.general)
+    @Published private(set) var containsFileURLs = PasteboardWatcher.holdsFileURLs(NSPasteboard.general)
 
-    /// Published last, so an observer that re-reads `containsFileURLs` sees the
-    /// value that belongs to this change count.
-    @Published private(set) var changeCount = NSPasteboard.general.changeCount
+    /// The pasteboard change count `containsFileURLs` was last computed for.
+    private var changeCount = NSPasteboard.general.changeCount
 
     private static let pollInterval: TimeInterval = 1
     private var pollTimer: Timer?
@@ -56,18 +57,27 @@ final class PasteboardWatcher: NSObject, ObservableObject {
         }
     }
 
-    /// Re-reads the pasteboard and publishes when it has been written to since the
-    /// last look. Call it after this app writes the pasteboard itself.
+    /// Re-reads the pasteboard if it has been written to since the last look, and
+    /// publishes when that changes whether it holds files. Call it after this app
+    /// writes the pasteboard itself, and before building a menu from `canPaste`.
     func refresh() {
         let pasteboard = NSPasteboard.general
         let latest = pasteboard.changeCount
         guard latest != changeCount else { return }
-        containsFileURLs = Self.holdsFileURLs(pasteboard)
         changeCount = latest
+        let holdsFiles = Self.holdsFileURLs(pasteboard)
+        if holdsFiles != containsFileURLs {
+            containsFileURLs = holdsFiles
+        }
     }
 
+    /* The declared types come from the pasteboard server without touching any
+     * item's data, so they are checked first. Only when a file URL is declared is
+     * one resolved, which keeps the poll from pulling a large Universal Clipboard
+     * or promised item across on the main thread just to learn it is not a file. */
     private static func holdsFileURLs(_ pasteboard: NSPasteboard) -> Bool {
-        pasteboard.canReadObject(
+        guard pasteboard.types?.contains(.fileURL) == true else { return false }
+        return pasteboard.canReadObject(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         )
