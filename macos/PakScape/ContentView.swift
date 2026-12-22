@@ -42,6 +42,7 @@ struct ContentView: View {
     @State private var iconZoomLevel: Int = 1
     @State private var searchText = ""
     @State private var isSearchPresented = false
+    @State private var isEditingText = false
     @State private var isSearchFieldFocused = false
     @State private var split = SidebarSplitState()
 
@@ -80,6 +81,11 @@ struct ContentView: View {
                 document.pakFile = pakFile
             }
             model.updateEditableState(isEditable)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didUpdateNotification)) { note in
+            guard let window, note.object as? NSWindow === window else { return }
+            let editing = (window.firstResponder as? NSTextView)?.isEditable == true
+            if editing != isEditingText { isEditingText = editing }
         }
         .onChange(of: isEditable) { _, newValue in
             model.updateEditableState(newValue)
@@ -771,9 +777,11 @@ private extension ContentView {
             },
             isSidebarCollapsed: split.isCollapsed,
             deleteFile: {
-                model.deleteSelectedFile()
+                if !performEditingAction("\u{7f}") {
+                    model.deleteSelectedFile()
+                }
             },
-            canDeleteFile: model.canDeleteFile,
+            canDeleteFile: !isEditingText && model.canDeleteFile,
             rename: {
                 renameSelectedNode()
             },
@@ -801,17 +809,17 @@ private extension ContentView {
             cut: {
                 /* The toolbar search field and inline renames own these shortcuts
                  * while they are being edited; the archive only gets them after. */
-                if !performEditingAction(#selector(NSText.cut(_:))) {
+                if !performEditingAction("x") {
                     model.cutSelection()
                 }
             },
             copy: {
-                if !copyNameIfEditing() {
+                if !performEditingAction("c") {
                     model.copySelection()
                 }
             },
             paste: {
-                if performEditingAction(#selector(NSText.paste(_:))) {
+                if performEditingAction("v") {
                     return
                 }
                 let inserted = model.pasteIntoCurrentFolder()
@@ -819,15 +827,15 @@ private extension ContentView {
                     selectedFileIDs = Set(inserted.map { $0.id })
                 }
             },
-            canCut: model.canCut,
-            canCopy: model.canCopy,
-            canPaste: model.canPaste,
+            canCut: isEditingText || model.canCut,
+            canCopy: isEditingText || model.canCopy,
+            canPaste: isEditingText || model.canPaste,
             selectAll: {
-                if !performEditingAction(#selector(NSText.selectAll(_:))) {
+                if !performEditingAction("a") {
                     selectAllInCurrentFolder()
                 }
             },
-            canSelectAll: canSelectAllInCurrentFolder,
+            canSelectAll: isEditingText || canSelectAllInCurrentFolder,
             enclosingFolder: {
                 model.navigateToParent()
             },
@@ -910,69 +918,8 @@ private extension ContentView {
         _ = NSApp.sendAction(selector, to: nil, from: nil)
     }
 
-    /*
-     * Replacing the standard pasteboard commands means this app, not AppKit, owns
-     * Command-X, -V and -A, so a text field being edited would lose them. Hand the
-     * matching editing action to the field editor first and only fall through to the
-     * archive when no text is being edited.
-     */
-    func performEditingAction(_ selector: Selector) -> Bool {
-        guard let window = window ?? NSApp.keyWindow,
-              let responder = window.firstResponder else {
-            return false
-        }
-        /* Only a field being edited takes these: tryToPerform does not consult an
-         * item's own validation, so a read-only text view would otherwise swallow
-         * the shortcut and leave the archive command with nothing to do. */
-        if let text = responder as? NSText {
-            return text.isEditable && text.tryToPerform(selector, with: nil) == true
-        }
-        if let field = responder as? NSTextField {
-            return field.isEditable && field.tryToPerform(selector, with: nil) == true
-        }
-        return false
-    }
-
-    func copyNameIfEditing() -> Bool {
-        guard let window = window ?? NSApp.keyWindow else { return false }
-
-        if let textView = window.firstResponder as? NSTextView,
-           let textField = textView.delegate as? NSTextField {
-            copyText(from: textView, in: textField)
-            return true
-        }
-
-        if let textField = window.firstResponder as? NSTextField {
-            if let editor = textField.currentEditor() {
-                copyText(from: editor, in: textField)
-            } else {
-                copyString(textField.stringValue)
-            }
-            return true
-        }
-
-        return false
-    }
-
-    private func copyText(from editor: NSText, in textField: NSTextField) {
-        let full = textField.stringValue as NSString
-        let range = editor.selectedRange
-        let text: String
-        if range.location != NSNotFound,
-           range.length > 0,
-           range.location + range.length <= full.length {
-            text = full.substring(with: range)
-        } else {
-            text = textField.stringValue
-        }
-        copyString(text)
-    }
-
-    private func copyString(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        PasteboardWatcher.shared.refresh()
+    private func performEditingAction(_ key: String) -> Bool {
+        PakTextEditing.perform(key, in: (window ?? NSApp.keyWindow)?.firstResponder)
     }
 
     func presentAddFilesPanel(target folder: PakNode?) {

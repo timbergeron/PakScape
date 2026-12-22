@@ -6,6 +6,9 @@ public sealed class ArchiveFolderNode : ArchiveNode
     {
     }
 
+    // History snapshots share this identity. A pasted copy gets its own.
+    internal object HistoryIdentity { get; init; } = new();
+
     public List<ArchiveFolderNode> Folders { get; } = [];
 
     public List<ArchiveFileNode> Files { get; } = [];

@@ -19,7 +19,7 @@ public sealed class FolderNodeViewModel
 
     public string DisplayName { get; }
 
-    public bool IsExpanded { get; }
+    public bool IsExpanded { get; internal set; }
 
     public ObservableCollection<FolderNodeViewModel> Children { get; } = [];
 }

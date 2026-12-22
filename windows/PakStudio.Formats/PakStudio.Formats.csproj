@@ -4,6 +4,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" Version="8.0.0" />
     <ProjectReference Include="..\PakStudio.Core\PakStudio.Core.csproj" />
   </ItemGroup>
 </Project>

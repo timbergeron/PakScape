@@ -25,19 +25,12 @@
     <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
     <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
     <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
-    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
-    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
-    <KeyBinding Gesture="Ctrl+Shift+Z" Command="{Binding RedoCommand}" />
     <KeyBinding Gesture="Ctrl+W" Command="{Binding ExitCommand}" />
     <KeyBinding Gesture="Ctrl+OemComma" Command="{Binding SettingsCommand}" />
     <KeyBinding Gesture="Alt+Up" Command="{Binding UpCommand}" />
     <KeyBinding Gesture="Alt+Left" Command="{Binding BackCommand}" />
     <KeyBinding Gesture="Alt+Right" Command="{Binding ForwardCommand}" />
-    <KeyBinding Gesture="Back" Command="{Binding UpCommand}" />
-    <KeyBinding Gesture="Enter" Command="{Binding OpenSelectedCommand}" />
-    <KeyBinding Gesture="F2" Command="{Binding RenameCommand}" />
     <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
-    <KeyBinding Gesture="Delete" Command="{Binding DeleteCommand}" />
     <KeyBinding Gesture="Alt+Enter" Command="{Binding GetInfoCommand}" />
   </Window.KeyBindings>
 

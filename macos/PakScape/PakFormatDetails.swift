@@ -1217,8 +1217,9 @@ enum PakFormatInspector {
               xMax >= xMin,
               yMax >= yMin else { return [] }
 
-        let width = xMax - xMin + 1
-        let height = yMax - yMin + 1
+        let width = Int(xMax) - Int(xMin) + 1
+        let height = Int(yMax) - Int(yMin) + 1
+        guard dimensionsAreSafe(width, height) else { return [] }
         let version = byte(data, at: 1) ?? 0
         let bitsPerPlane = byte(data, at: 3) ?? 0
         let planes = byte(data, at: 65) ?? 1
@@ -1227,7 +1228,7 @@ enum PakFormatInspector {
         return [
             detail("Format", "ZSoft PCX image"),
             detail("Version", versionNames[version] ?? String(version)),
-            detail("Dimensions", dimensions(Int(width), Int(height))),
+            detail("Dimensions", dimensions(width, height)),
             detail("Color Depth", "\(Int(bitsPerPlane) * Int(planes))-bit (\(planes) plane\(planes == 1 ? "" : "s"))"),
             detail("Encoding", byte(data, at: 2) == 1 ? "Run-length encoded" : "Uncompressed"),
         ]

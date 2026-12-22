@@ -41,6 +41,7 @@ let package = Package(
             ],
             sources: [
                 "PakModels.swift",
+                "DocumentSupport.swift",
                 "PakFormatDetails.swift",
                 "PakItemInfoPlacement.swift",
                 "QuakeDemoInspector.swift",

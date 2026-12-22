@@ -61,7 +61,6 @@ public partial class App : Application
 
     private static void ConfigureServices(IServiceCollection services)
     {
-        services.AddLogging();
 
         services.AddSingleton<IArchiveFormatHandler, PakFormatHandler>();
         services.AddSingleton<IArchiveFormatHandler, Pk3FormatHandler>();

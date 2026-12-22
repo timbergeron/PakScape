@@ -81,7 +81,7 @@ public static class DesktopCommandRunner
             {
                 await interactionService.ShowErrorAsync(
                     "PakScape",
-                    "Select a .pak or .pk3 archive to extract, or a folder to pack.");
+                    "Select a .pak, .pk3, or .kpf archive to extract, or a folder to pack.");
                 return;
             }
 

@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AddHandler(InputElement.KeyDownEvent, OnArchiveShortcut, RoutingStrategies.Tunnel);
         ArchiveGrid.AddHandler(
             InputElement.KeyDownEvent,
             OnArchiveGridKeyDown,
@@ -143,6 +144,7 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         viewModel.CloseRequested += OnCloseRequested;
         viewModel.GetInfoRequested += OnGetInfoRequested;
+        viewModel.QuickPreviewRequested += node => ShowQuickPreview([node]);
         viewModel.RenameRequested += OnRenameRequested;
         viewModel.NewWindowRequested += OnNewWindowRequested;
         viewModel.OpenWindowRequested += OnOpenWindowRequested;
@@ -964,7 +966,7 @@ public partial class MainWindow : Window
     {
         if (ArchiveGrid.SelectedItem is ArchiveItemViewModel item)
         {
-            await OpenOrPreviewAsync(item);
+            await ViewModel.OpenItemAsync(item);
             e.Handled = true;
         }
     }
@@ -973,23 +975,37 @@ public partial class MainWindow : Window
     {
         if (sender is ListBox { SelectedItem: ArchiveItemViewModel item })
         {
-            await OpenOrPreviewAsync(item);
+            await ViewModel.OpenItemAsync(item);
             e.Handled = true;
         }
     }
 
-    /// <summary>
-    /// Preview-native assets stay in PakScape; anything else goes to its own app.
-    /// </summary>
-    private async Task OpenOrPreviewAsync(ArchiveItemViewModel item)
+    // Avalonia checks Window.KeyBindings before a TextBox can handle editing keys.
+    // Route the overlapping gestures here, leaving the editor's native behavior intact.
+    private void OnArchiveShortcut(object? sender, KeyEventArgs e)
     {
-        if (ArchivePreviewBuilder.OpensInQuickPreview(item.Node))
+        if (_viewModel is null ||
+            e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null)
         {
-            ShowQuickPreview([item.Node]);
             return;
         }
 
-        await ViewModel.OpenItemAsync(item);
+        System.Windows.Input.ICommand? command = (e.KeyModifiers, e.Key) switch
+        {
+            (KeyModifiers.None, Key.Back) => ViewModel.UpCommand,
+            (KeyModifiers.None, Key.Enter) => ViewModel.OpenSelectedCommand,
+            (KeyModifiers.None, Key.Delete) => ViewModel.DeleteCommand,
+            (KeyModifiers.None, Key.F2) => ViewModel.RenameCommand,
+            (KeyModifiers.Control, Key.Z) => ViewModel.UndoCommand,
+            (KeyModifiers.Control, Key.Y) or
+                (KeyModifiers.Control | KeyModifiers.Shift, Key.Z) => ViewModel.RedoCommand,
+            _ => null,
+        };
+        if (command?.CanExecute(null) == true)
+        {
+            e.Handled = true;
+            command.Execute(null);
+        }
     }
 
     private async void OnArchiveGridKeyDown(object? sender, KeyEventArgs e)

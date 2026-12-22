@@ -124,23 +124,41 @@ public static class ArchiveTreeEditor
         return CloneFolder(folder, copyFileData: false);
     }
 
-    public static void RestoreFolderSnapshot(
+    public static ArchiveFolderNode RestoreFolderSnapshot(
         ArchiveFolderNode destination,
-        ArchiveFolderNode snapshot)
+        ArchiveFolderNode snapshot,
+        ArchiveFolderNode? currentFolder = null)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(snapshot);
+
+        // Match by identity, including across renames and moves. If the selected
+        // folder disappeared, keep the nearest surviving ancestor in view.
+        var ancestors = new Dictionary<object, ArchiveFolderNode?>();
+        for (var folder = currentFolder; folder?.Parent is not null; folder = folder.Parent)
+        {
+            ancestors[folder.HistoryIdentity] = null;
+        }
 
         destination.Folders.Clear();
         destination.Files.Clear();
         foreach (var folder in snapshot.Folders)
         {
-            Attach(destination, CloneFolder(folder, copyFileData: false));
+            Attach(destination, CloneFolder(folder, copyFileData: false, ancestors));
         }
         foreach (var file in snapshot.Files)
         {
             Attach(destination, CloneDetached(file, copyFileData: false));
         }
+
+        for (var folder = currentFolder; folder?.Parent is not null; folder = folder.Parent)
+        {
+            if (ancestors[folder.HistoryIdentity] is { } restored)
+            {
+                return restored;
+            }
+        }
+        return destination;
     }
 
     public static IReadOnlyList<ArchiveNode> CopyTo(
@@ -291,12 +309,21 @@ public static class ArchiveTreeEditor
         };
     }
 
-    private static ArchiveFolderNode CloneFolder(ArchiveFolderNode source, bool copyFileData)
+    private static ArchiveFolderNode CloneFolder(
+        ArchiveFolderNode source,
+        bool copyFileData,
+        Dictionary<object, ArchiveFolderNode?>? ancestors = null)
     {
-        var clone = new ArchiveFolderNode(source.Name);
+        var clone = copyFileData
+            ? new ArchiveFolderNode(source.Name)
+            : new ArchiveFolderNode(source.Name) { HistoryIdentity = source.HistoryIdentity };
+        if (ancestors?.ContainsKey(source.HistoryIdentity) == true)
+        {
+            ancestors[source.HistoryIdentity] = clone;
+        }
         foreach (var folder in source.Folders)
         {
-            Attach(clone, CloneFolder(folder, copyFileData));
+            Attach(clone, CloneFolder(folder, copyFileData, ancestors));
         }
         foreach (var file in source.Files)
         {

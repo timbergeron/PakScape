@@ -92,6 +92,55 @@ final class PakArchiveCoreTests: XCTestCase {
         XCTAssertEqual(budget.entryCount, PakSafetyLimits.maximumEntryCount)
     }
 
+    func testZipLoaderReopensEmptyArchives() throws {
+        let data = try PakZipWriter.write(root: PakNode(name: "/"), originalData: nil)
+        for ext in ["pk3", "kpf"] {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try data.write(to: url)
+            let file = try PakLoader.loadZip(from: url, name: url.lastPathComponent)
+            XCTAssertEqual(file.root.children?.count, 0)
+        }
+    }
+
+    func testDamagedDirectoryCannotMasqueradeAsAnEmptyZip() throws {
+        let empty = try PakZipWriter.write(root: PakNode(name: "/"), originalData: nil)
+        let damaged = makeStoredZip(entries: [("keep.txt", Data([1]))]) + empty
+        XCTAssertThrowsError(try PakLoader.loadZip(data: damaged, name: "damaged.pk3"))
+    }
+
+    func testZipLoaderUsesLiteralArchiveNameAndNormalizesDOSPaths() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let selected = base.appendingPathComponent("mods[1].pk3")
+        try makeStoredZip(entries: [("correct", Data([7]))]).write(to: selected)
+        try makeStoredZip(entries: [("wrong", Data([8]))]).write(to: base.appendingPathComponent("mods1.pk3"))
+        let file = try PakLoader.loadZip(from: selected, name: selected.lastPathComponent)
+        XCTAssertEqual(file.root.children?.first?.name, "correct")
+
+        let dos = base.appendingPathComponent("dos.kpf")
+        let bytes = makeStoredZip(entries: [("maps\\test.bsp", Data([9]))])
+        try bytes.write(to: dos)
+        let loaded = try PakLoader.loadZip(from: dos, name: "dos.kpf")
+        XCTAssertEqual(loaded.root.children?.first?.name, "maps")
+        XCTAssertEqual(loaded.root.children?.first?.children?.first?.localData, Data([9]))
+        XCTAssertEqual(try Data(contentsOf: dos), bytes)
+        try makeStoredZip(entries: [("..\\outside", Data())]).write(to: dos)
+        XCTAssertThrowsError(try PakLoader.loadZip(from: dos, name: "dos.kpf"))
+    }
+
+    func testPCXMaximumCoordinatesDoNotOverflow() {
+        for offset in [8, 10] {
+            var header = Data(count: 128)
+            header[0] = 10
+            header[offset] = 255
+            header[offset + 1] = 255
+            let details = PakFormatInspector.details(fileName: "bad.pcx", data: header, fileSize: 128)
+            XCTAssertFalse(details.contains { $0.label == "Dimensions" })
+        }
+    }
+
     func testZipWriterAcceptsAnEmptyFolderAtTheMaximumDepth() throws {
         let root = PakNode(name: "/")
         var folder = root

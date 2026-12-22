@@ -1150,19 +1150,30 @@ struct PakLoader {
            fileSize > PakSafetyLimits.maximumTotalSize {
             throw PakError.importTooLarge
         }
-        let archiveData = try Data(contentsOf: url, options: .mappedIfSafe)
+        return try loadZip(data: Data(contentsOf: url, options: .mappedIfSafe), name: name)
+    }
+
+    static func loadZip(data archiveData: Data, name: String) throws -> PakFile {
         guard archiveData.count <= PakSafetyLimits.maximumTotalSize else {
             throw PakError.importTooLarge
         }
-        try PakZipValidator.validate(data: archiveData)
+        let archive = try PakZipValidator.validate(data: archiveData)
+        // unzip treats an empty ZIP as a warning. Only bypass it after preflight.
+        guard archive.entryCount > 0 else { return PakFile.empty(name: name) }
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
+        // Info-ZIP expands patterns even in the archive argument. Give it a fixed,
+        // relative name and only the bytes that passed validation.
+        try archive.data.write(to: tempDir.appendingPathComponent("input.zip"))
         let process = Process()
+        process.currentDirectoryURL = tempDir
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-qq", url.path, "-d", tempDir.path]
+        process.arguments = ["-qq", "input.zip", "-d", "contents"]
+        process.standardInput = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
 
@@ -1172,7 +1183,7 @@ struct PakLoader {
 
         let root = PakNode(name: "/")
         var budget = PakImportBudget()
-        try buildTree(from: tempDir, into: root, budget: &budget, depth: 1)
+        try buildTree(from: tempDir.appendingPathComponent("contents"), into: root, budget: &budget, depth: 1)
         sortNodeRecursively(root)
         return PakFile(name: name, data: Data(), entries: [], root: root)
     }
@@ -1274,7 +1285,9 @@ enum PakZipValidator {
     private static let localFileSignature: UInt32 = 0x0403_4B50
     private static let maximumCommentLength = 65_535
 
-    static func validate(data: Data) throws {
+    @discardableResult
+    static func validate(data: Data) throws -> (data: Data, entryCount: Int) {
+        var extractionData = data
         guard let endOffset = endOfCentralDirectoryOffset(in: data) else {
             throw PakError.invalidZip
         }
@@ -1301,6 +1314,11 @@ enum PakZipValidator {
 
         let directorySize = Int(directorySizeValue)
         let directoryOffset = Int(directoryOffsetValue)
+        // An empty PK3/KPF starts with its end record. Never open a damaged
+        // archive with preceding file data as a blank, saveable document.
+        guard entryCount != 0 || endOffset == 0 else {
+            throw PakError.invalidZip
+        }
         guard directoryOffset <= data.count,
               directorySize <= data.count - directoryOffset,
               directoryOffset + directorySize <= endOffset else {
@@ -1386,12 +1404,21 @@ enum PakZipValidator {
                 compressedSize: Int(compressedSizeValue),
                 directoryOffset: directoryOffset
             )
+            // The local and central names match byte for byte. Normalize both
+            // without changing offsets, payloads, or the user's original file.
+            if rawName != normalizedName {
+                let localNameStart = Int(localHeaderOffsetValue) + 30
+                let bytes = Data(normalizedName.utf8)
+                extractionData.replaceSubrange(nameStart ..< nameStart + nameLength, with: bytes)
+                extractionData.replaceSubrange(localNameStart ..< localNameStart + nameLength, with: bytes)
+            }
             cursor += recordLength
         }
 
         guard cursor == directoryEnd else {
             throw PakError.invalidZip
         }
+        return (extractionData, entryCount)
     }
 
     private static func endOfCentralDirectoryOffset(in data: Data) -> Int? {

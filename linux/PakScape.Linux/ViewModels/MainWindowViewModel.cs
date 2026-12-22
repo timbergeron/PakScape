@@ -68,6 +68,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     public event EventHandler? GetInfoRequested;
 
+    public event Action<ArchiveNode>? QuickPreviewRequested;
+
     public event EventHandler? RenameRequested;
 
     public event Action<string>? NewWindowRequested;
@@ -515,6 +517,12 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (item.Node is ArchiveFileNode file)
         {
+            if (ArchivePreviewBuilder.OpensInQuickPreview(file))
+            {
+                QuickPreviewRequested?.Invoke(file);
+                return;
+            }
+
             // A demo has a better destination than whichever application claims .dem.
             if (IsPlayableDemo(file))
             {
@@ -1420,44 +1428,6 @@ public partial class MainWindowViewModel : ObservableObject
         _interactionService.ShowSettings();
     }
 
-    /// <summary>Copies the archive that is about to be replaced to '&lt;name&gt;.bak'.</summary>
-    private static void CreateBackup(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return;
-        }
-
-        var directory = Path.GetDirectoryName(path);
-        if (directory is null)
-        {
-            return;
-        }
-
-        var backupPath = path + ".bak";
-        var temporaryPath = Path.Combine(
-            directory,
-            $".{Path.GetFileName(backupPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.Copy(path, temporaryPath);
-            File.Move(temporaryPath, backupPath, overwrite: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            /* A failed backup must not block the save the user asked for. */
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (Exception cleanupFailure) when (
-                cleanupFailure is IOException or UnauthorizedAccessException)
-            {
-                // Best-effort cleanup of an uncommitted backup copy.
-            }
-        }
-    }
-
     private async Task OpenPathAsync(string path, bool confirmReplacement)
     {
         if (confirmReplacement && !await ConfirmDocumentReplacementAsync())
@@ -1513,10 +1483,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsBusy = true;
             StatusText = "Saving archive...";
-            if (_settings.BackupBeforeSave)
-            {
-                CreateBackup(path);
-            }
+            var backupWarning = _settings.BackupBeforeSave ? ArchiveBackup.TryCreate(path) : null;
             await _archiveService.SaveAsync(Document, path);
             _savedRevision = _currentRevision;
             RecordRecentFile(path);
@@ -1526,6 +1493,10 @@ public partial class MainWindowViewModel : ObservableObject
             OnPropertyChanged(nameof(SearchPlaceholder));
             OpenPakFolderCommand.NotifyCanExecuteChanged();
             StatusText = $"Saved {Path.GetFileName(path)}";
+            if (backupWarning is not null)
+            {
+                await _interactionService.ShowInfoAsync("Archive saved without a backup", backupWarning);
+            }
             return true;
         }
         catch (Exception exception)
@@ -1591,6 +1562,14 @@ public partial class MainWindowViewModel : ObservableObject
             Document.Root,
             Document.DisplayName,
             isExpanded: true);
+        // Expand the path before binding the rebuilt tree so the selection is visible.
+        for (var parent = folderToSelect?.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (_folderLookup.TryGetValue(parent, out var ancestor))
+            {
+                ancestor.IsExpanded = true;
+            }
+        }
         FolderRoots.Add(rootViewModel);
         var selected = folderToSelect is not null && _folderLookup.TryGetValue(folderToSelect, out var match)
             ? match
@@ -1762,6 +1741,10 @@ public partial class MainWindowViewModel : ObservableObject
 
     private void NavigateToFolder(ArchiveFolderNode folder)
     {
+        if (IsSearchActive)
+        {
+            SearchText = string.Empty;
+        }
         if (ReferenceEquals(folder, _currentFolder) ||
             !_folderLookup.TryGetValue(folder, out var folderViewModel))
         {
@@ -1957,7 +1940,7 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        ArchiveTreeEditor.RestoreFolderSnapshot(Document.Root, entry.Root);
+        var restoredFolder = ArchiveTreeEditor.RestoreFolderSnapshot(Document.Root, entry.Root, _currentFolder);
         _currentRevision = entry.Revision;
         Document.IsDirty = _currentRevision != _savedRevision;
         ClearInternalClipboard();
@@ -1968,7 +1951,7 @@ public partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(IsSearchActive));
         // Restoring history replaces node identities, so discard thumbnails
         // holding the old nodes just as an ordinary mutation does.
-        _currentFolder = Document.Root;
+        _currentFolder = restoredFolder;
         RefreshAfterMutation();
         OnPropertyChanged(nameof(WindowTitle));
         NotifyNavigationStateChanged();

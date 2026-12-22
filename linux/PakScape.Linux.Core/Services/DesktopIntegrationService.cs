@@ -4,7 +4,7 @@ using System.Globalization;
 namespace PakScape.Linux.Services;
 
 /// <summary>
-/// Linux counterpart to the macOS Finder integration: claims the PAK/PK3 MIME types
+/// Linux counterpart to the macOS Finder integration: claims the PAK/PK3/KPF MIME types
 /// through xdg-mime and installs extract/pack scripts into the file manager's menu.
 /// </summary>
 public static class DesktopIntegrationService
@@ -30,14 +30,14 @@ public static class DesktopIntegrationService
         "caja/scripts",
     ];
 
-    /// <summary>True when both archive MIME types already open in PakScape.</summary>
+    /// <summary>True when all archive MIME types already open in PakScape.</summary>
     public static bool IsAssociated =>
         MimeTypes.All(mimeType => string.Equals(
             RunCapturing("xdg-mime", ["query", "default", mimeType]),
             DesktopFileId,
             StringComparison.Ordinal));
 
-    /// <summary>Makes PakScape the default application for PAK and PK3 archives.</summary>
+    /// <summary>Makes PakScape the default application for PAK, PK3, and KPF archives.</summary>
     public static void Associate()
     {
         _ = Run("xdg-mime", ["default", DesktopFileId, .. MimeTypes]);

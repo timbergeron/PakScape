@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.IO.Hashing;
 using PakStudio.Core.Documents;
 using PakStudio.Core.Interfaces;
 using PakStudio.Core.Nodes;
@@ -287,6 +288,7 @@ public class Pk3FormatHandler : IArchiveFormatHandler
         await using var input = entry.Open();
         var buffer = new byte[128 * 1024];
         var actualLength = 0L;
+        var checksum = new Crc32();
 
         while (true)
         {
@@ -302,6 +304,7 @@ public class Pk3FormatHandler : IArchiveFormatHandler
                 throw new ArchiveCorruptException(
                     $"{ArchiveLabel} entry '{entryPath}' expands beyond its declared safe size.");
             }
+            checksum.Append(buffer.AsSpan(0, read));
             output.Write(buffer, 0, read);
         }
 
@@ -309,6 +312,11 @@ public class Pk3FormatHandler : IArchiveFormatHandler
         {
             throw new ArchiveCorruptException(
                 $"{ArchiveLabel} entry '{entryPath}' does not match its declared expanded size.");
+        }
+        if (checksum.GetCurrentHashAsUInt32() != entry.Crc32)
+        {
+            throw new ArchiveCorruptException(
+                $"{ArchiveLabel} entry '{entryPath}' failed its CRC32 checksum. The archive may be damaged.");
         }
         return output.ToArray();
     }

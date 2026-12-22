@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         _viewModel = viewModel;
         _fileTransferService = fileTransferService;
         DataContext = _viewModel;
+        _viewModel.QuickPreviewRequested += node => ShowQuickPreview([node]);
         _viewModel.RenameRequested += ViewModel_OnRenameRequested;
         _viewModel.CloseRequested += ViewModel_OnCloseRequested;
         PreviewMouseDown += MainWindow_OnPreviewMouseDown;
@@ -373,13 +374,6 @@ public partial class MainWindow : Window
         if (ItemsControl.ContainerFromElement(ItemList, e.OriginalSource as DependencyObject) is ListViewItem item &&
             item.DataContext is ArchiveItemViewModel archiveItem)
         {
-            /* Preview-native assets stay in PakScape; anything else goes to its own app. */
-            if (ArchivePreviewBuilder.OpensInQuickPreview(archiveItem.Node))
-            {
-                ShowQuickPreview([archiveItem.Node]);
-                return;
-            }
-
             _viewModel.OpenItem(archiveItem);
         }
     }

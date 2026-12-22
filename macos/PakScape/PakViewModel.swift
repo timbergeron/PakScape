@@ -216,21 +216,7 @@ final class PakViewModel: NSObject, ObservableObject {
     }
 
     func exportToTemporaryLocation(node: PakNode) throws -> URL {
-        try PakPathValidator.validateNodeName(node.name)
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-
-        if node.isFolder {
-            let destination = base.appendingPathComponent(node.name, isDirectory: true)
-            try PakFilesystemExporter.export(node: node, originalData: pakFile?.data, to: destination)
-            return destination
-        }
-
-        let data = try PakNodeData.data(for: node, originalData: pakFile?.data)
-
-        let destination = base.appendingPathComponent(node.name)
-        try data.write(to: destination)
-        return destination
+        try exportSelectionToTemporaryLocation(nodes: [node])
     }
 
     func toggleQuickLook(for nodes: [PakNode]) {
@@ -613,7 +599,10 @@ final class PakViewModel: NSObject, ObservableObject {
 
         do {
             let url = try exportToTemporaryLocation(node: node)
-            NSWorkspace.shared.open(url)
+            if !NSWorkspace.shared.open(url) {
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                throw PakError.unknown("No application could open this file.")
+            }
         } catch {
             let alert = NSAlert()
             alert.alertStyle = .warning
@@ -820,18 +809,21 @@ final class PakViewModel: NSObject, ObservableObject {
         guard !nodes.isEmpty else {
             throw PakError.unknown("No items were selected for export.")
         }
-        if nodes.count == 1, let first = nodes.first {
-            return try exportToTemporaryLocation(node: first)
+        let base = try PakTemporaryExports.create()
+        do {
+            for node in nodes {
+                try PakPathValidator.validateNodeName(node.name)
+                let destination = base.appendingPathComponent(node.name, isDirectory: node.isFolder)
+                try PakFilesystemExporter.export(node: node, originalData: pakFile?.data, to: destination)
+            }
+            if nodes.count == 1, let first = nodes.first {
+                return base.appendingPathComponent(first.name, isDirectory: first.isFolder)
+            }
+            return base
+        } catch {
+            try? FileManager.default.removeItem(at: base)
+            throw error
         }
-
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-
-        for node in nodes {
-            let destination = base.appendingPathComponent(node.name, isDirectory: node.isFolder)
-            try PakFilesystemExporter.export(node: node, originalData: pakFile?.data, to: destination)
-        }
-        return base
     }
 
     func copySelection() {

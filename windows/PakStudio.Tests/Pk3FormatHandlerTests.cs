@@ -12,6 +12,42 @@ public sealed class Pk3FormatHandlerTests
 {
     private readonly Pk3FormatHandler _handler = new();
 
+    [Theory]
+    [InlineData("pk3", CompressionLevel.NoCompression)]
+    [InlineData("kpf", CompressionLevel.Optimal)]
+    public async Task Open_RejectsBadChecksumEvenWhenLengthMatches(string formatId, CompressionLevel compression)
+    {
+        var directory = CreateTemporaryDirectory();
+        var path = Path.Combine(directory, $"damaged.{formatId}");
+        Pk3FormatHandler handler = formatId == "kpf" ? new KpfFormatHandler() : _handler;
+        try
+        {
+            CreateZip(path, archive =>
+            {
+                using var output = archive.CreateEntry("maps/start.txt", compression).Open();
+                output.Write("original"u8);
+            });
+            var bytes = File.ReadAllBytes(path);
+            if (compression == CompressionLevel.NoCompression)
+            {
+                bytes[bytes.AsSpan().IndexOf("original"u8)] ^= 1;
+            }
+            else
+            {
+                var directoryOffset = bytes.AsSpan().IndexOf("PK\x01\x02"u8);
+                bytes[directoryOffset + 16] ^= 1;
+            }
+            File.WriteAllBytes(path, bytes);
+            var error = await Assert.ThrowsAsync<ArchiveCorruptException>(() =>
+                handler.OpenAsync(path, TestContext.Current.CancellationToken));
+            Assert.Contains("maps/start.txt", error.Message);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task KpfHandler_RoundTripsZipDataAndPreservesFormatIdentity()
     {

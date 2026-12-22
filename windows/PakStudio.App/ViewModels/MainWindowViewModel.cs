@@ -181,6 +181,8 @@ public sealed class MainWindowViewModel : ViewModelBase
             () => ActiveViewMode == ArchiveViewMode.LargeIcons && _iconZoomLevel > 0 && !IsBusy);
     }
 
+    public event Action<ArchiveNode>? QuickPreviewRequested;
+
     public event EventHandler? RenameRequested;
 
     public event EventHandler? CloseRequested;
@@ -538,6 +540,12 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         if (item.Node is ArchiveFileNode file)
         {
+            if (ArchivePreviewBuilder.OpensInQuickPreview(file))
+            {
+                QuickPreviewRequested?.Invoke(file);
+                return;
+            }
+
             // A demo has a better destination than whichever application claims .dem.
             if (IsPlayableDemo(file))
             {
@@ -826,10 +834,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             IsBusy = true;
             StatusText = "Saving archive...";
-            if (_settings.BackupBeforeSave)
-            {
-                CreateBackup(path);
-            }
+            var backupWarning = _settings.BackupBeforeSave ? ArchiveBackup.TryCreate(path) : null;
             await _archiveService.SaveAsync(Document, path).ConfigureAwait(true);
             _savedRevision = _currentRevision;
             RecordRecentFile(path);
@@ -839,6 +844,10 @@ public sealed class MainWindowViewModel : ViewModelBase
             OnPropertyChanged(nameof(CanRenameArchive));
             OnPropertyChanged(nameof(SearchPlaceholder));
             StatusText = $"Saved {Path.GetFileName(path)}";
+            if (backupWarning is not null)
+            {
+                _messageBoxService.ShowInfo("Archive saved without a backup", backupWarning);
+            }
             return true;
         }
         catch (Exception exception)
@@ -850,42 +859,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
-        }
-    }
-
-    /// <summary>Copies the archive that is about to be replaced to '&lt;name&gt;.bak'.</summary>
-    private static void CreateBackup(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return;
-        }
-
-        var directory = Path.GetDirectoryName(path);
-        if (directory is null)
-        {
-            return;
-        }
-
-        var backupPath = path + ".bak";
-        var temporaryPath = Path.Combine(directory, $".{Path.GetFileName(backupPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.Copy(path, temporaryPath);
-            File.Move(temporaryPath, backupPath, overwrite: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            /* A failed backup must not block the save the user asked for. */
-            try
-            {
-                File.Delete(temporaryPath);
-            }
-            catch (Exception cleanupFailure) when (
-                cleanupFailure is IOException or UnauthorizedAccessException)
-            {
-                // Best-effort cleanup of an uncommitted backup copy.
-            }
         }
     }
 
@@ -2022,6 +1995,14 @@ public sealed class MainWindowViewModel : ViewModelBase
 
         var rootViewModel = BuildFolderTree(Document.Root, Document.DisplayName);
         rootViewModel.IsExpanded = true;
+        // Expand the path before binding the rebuilt tree so the selection is visible.
+        for (var parent = folderToSelect?.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (_folderLookup.TryGetValue(parent, out var ancestor))
+            {
+                ancestor.IsExpanded = true;
+            }
+        }
         FolderRoots.Add(rootViewModel);
 
         var selectedFolder = folderToSelect is not null && _folderLookup.TryGetValue(folderToSelect, out var selected)
@@ -2327,7 +2308,7 @@ public sealed class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        ArchiveTreeEditor.RestoreFolderSnapshot(Document.Root, entry.Root);
+        var restoredFolder = ArchiveTreeEditor.RestoreFolderSnapshot(Document.Root, entry.Root, _currentFolder);
         _itemInfoWindowService.CloseMissingFrom(Document.Root);
         _currentRevision = entry.Revision;
         Document.IsDirty = _currentRevision != _savedRevision;
@@ -2340,7 +2321,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _searchText = string.Empty;
         OnPropertyChanged(nameof(SearchText));
         OnPropertyChanged(nameof(IsSearchActive));
-        RebuildFolderTree(Document.Root);
+        RebuildFolderTree(restoredFolder);
         SetSelectedItems([]);
         OnPropertyChanged(nameof(WindowTitle));
         CommandManager.InvalidateRequerySuggested();

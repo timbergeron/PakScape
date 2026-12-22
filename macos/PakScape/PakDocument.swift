@@ -38,10 +38,7 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
         let preferredExt = configuration.contentType.preferredFilenameExtension?.lowercased()
         let ext = preferredExt ?? ((filename as NSString).pathExtension.lowercased())
         if ext == "pk3" || ext == "kpf" {
-            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
-            try data.write(to: temporary, options: .atomic)
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            self.pakFile = try PakLoader.loadZip(from: temporary, name: filename)
+            self.pakFile = try PakLoader.loadZip(data: data, name: filename)
         } else {
             self.pakFile = try PakLoader.load(data: data, name: filename)
         }
@@ -54,27 +51,18 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
     func fileWrapper(snapshot: Snapshot, configuration: WriteConfiguration) throws -> FileWrapper {
         let pakFile = snapshot.pakFile
         let root = pakFile.root
-        createBackupIfNeeded()
-        let preferredExt = configuration.contentType.preferredFilenameExtension?.lowercased()
-        let ext = preferredExt ?? "pak"
+        let ext = configuration.contentType.preferredFilenameExtension?.lowercased() ?? "pak"
+        let data: Data
         if ext == "pk3" || ext == "kpf" {
-            let zipData = try PakZipWriter.write(root: root, originalData: pakFile.data)
-            return FileWrapper(regularFileWithContents: zipData)
+            data = try PakZipWriter.write(root: root, originalData: pakFile.data)
+        } else {
+            data = try PakWriter.write(root: root, originalData: pakFile.data).data
         }
-
-        let packResult = try PakWriter.write(root: root, originalData: pakFile.data)
-        return FileWrapper(regularFileWithContents: packResult.data)
+        createBackupIfNeeded()
+        return FileWrapper(regularFileWithContents: data)
     }
 
-    /*
-     * Under the App Sandbox the app may write exactly one sibling of a document it
-     * was handed: a related item, meaning the document's own name carrying an
-     * extension the app declares, reached through a file coordinator - the
-     * coordinator is what asks for the sandbox extension. So the backup replaces
-     * the archive's extension (archive.bak) rather than following it
-     * (archive.pak.bak), and the write cannot be atomic: the temporary sibling an
-     * atomic write needs is not a related item and would be refused.
-     */
+    // Coordinate the related item to request its App Sandbox extension.
     private func createBackupIfNeeded() {
         let shouldBackUp = UserDefaults.standard.object(
             forKey: PakScapePreferencesKey.backupBeforeSave
@@ -83,7 +71,7 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
               let fileURL,
               FileManager.default.fileExists(atPath: fileURL.path) else { return }
 
-        let backupURL = fileURL.deletingPathExtension().appendingPathExtension("bak")
+        let backupURL = PakBackup.destination(for: fileURL)
         var coordinationError: NSError?
         var copyError: Error?
         NSFileCoordinator(filePresenter: nil).coordinate(
@@ -93,12 +81,8 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
             options: [.forReplacing],
             error: &coordinationError
         ) { readURL, writeURL in
-            let fileManager = FileManager.default
             do {
-                if fileManager.fileExists(atPath: writeURL.path) {
-                    try fileManager.removeItem(at: writeURL)
-                }
-                try fileManager.copyItem(at: readURL, to: writeURL)
+                try PakBackup.write(from: readURL, to: writeURL)
             } catch {
                 copyError = error
             }
@@ -124,7 +108,7 @@ final class PakDocument: ReferenceFileDocument, @unchecked Sendable {
             alert.alertStyle = .warning
             alert.messageText = "PakScape could not write the backup \u{201C}\(name)\u{201D}."
             alert.informativeText = reason + "\n\n"
-                + "The archive itself was saved. A backup is written beside the "
+                + "A backup is written beside the "
                 + "archive, so this can happen when the folder it sits in is "
                 + "read-only. Turn the backup off in Settings, or move the archive "
                 + "somewhere writable."

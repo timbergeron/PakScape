@@ -366,7 +366,7 @@ private struct ArchivePreferencesView: View {
         PreferencesPage {
             Toggle("Confirm before deleting archive items", isOn: $confirmDeletion)
             Toggle("Confirm before overwriting exported files", isOn: $confirmOverwrite)
-            Toggle("Keep a .bak copy beside an archive when saving it", isOn: $backupBeforeSave)
+            Toggle("Keep a backup beside each archive (.pakbak, .pk3bak, .kpfbak)", isOn: $backupBeforeSave)
         }
     }
 }

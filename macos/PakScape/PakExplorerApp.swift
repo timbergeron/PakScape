@@ -12,6 +12,7 @@ extension UserDefaults {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let closeAlwaysConfirmsChangesKey = "NSCloseAlwaysConfirmsChanges"
     private let maximumVisibleDockRecents = 5
+    private var editingMonitor: Any?
     private var appearanceObservation: NSKeyValueObservation?
 
     /*
@@ -42,11 +43,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { _, _ in
             PakScapeAppearance.applyStoredSetting()
         }
+        // Disabled SwiftUI menu commands can still consume key equivalents.
+        // Let the actual field editor handle them before menu validation.
+        editingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            guard modifiers == .command, let key = event.charactersIgnoringModifiers,
+                  PakTextEditing.perform(key.lowercased(), in: event.window?.firstResponder) else {
+                return event
+            }
+            return nil
+        }
+        Task.detached(priority: .utility) {
+            await PakTemporaryExports.clean {
+                guard NSPasteboard.general.types?.contains(.fileURL) == true else { return [] }
+                return PakViewModel.droppedFileURLs(from: .general)
+            }
+        }
         FinderServiceManager.shared.applyInitialSettings()
         removeBlankFileMenuItem()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let editingMonitor { NSEvent.removeMonitor(editingMonitor) }
         PakQuickLook.shared.hide()
         LoopbackAssetServer.shared.stop()
     }

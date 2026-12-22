@@ -246,7 +246,7 @@ public sealed class SettingsWindow : Window
         associationRow.Children.Add(_associateButton);
         associationRow.Children.Add(new TextBlock
         {
-            Text = "PAK/PK3 file association",
+            Text = "PAK/PK3/KPF file association",
             VerticalAlignment = VerticalAlignment.Center,
         });
 
@@ -273,7 +273,7 @@ public sealed class SettingsWindow : Window
                         _settings.FileManagerActionsEnabled = value;
                         DesktopIntegrationService.UpdateFileManagerActions(value);
                     }),
-                Note("Right-click a PAK/PK3 archive to extract it, or a folder to pack it, from your file manager's Scripts menu. PakScape will ask where to save the result."),
+                Note("Right-click a PAK/PK3/KPF archive to extract it, or a folder to pack it, from your file manager's Scripts menu. PakScape will ask where to save the result."),
                 openScriptsButton,
             },
         };

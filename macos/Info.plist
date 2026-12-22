@@ -48,7 +48,7 @@
 			The App Sandbox lets an app write one sibling of a document it was given:
 			a related item, meaning the same name under a declared extension. This
 			entry is what makes the backup written next to an archive a related item.
-			It claims nothing in the Finder: the app is not offered as a .bak handler.
+			It claims nothing in the Finder: the app is not offered as a backup handler.
 		-->
 		<dict>
 			<key>CFBundleTypeName</key>
@@ -143,7 +143,9 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array>
-					<string>bak</string>
+					<string>pakbak</string>
+					<string>pk3bak</string>
+					<string>kpfbak</string>
 				</array>
 			</dict>
 		</dict>

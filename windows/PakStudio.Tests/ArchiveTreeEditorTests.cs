@@ -8,6 +8,22 @@ namespace PakStudio.Tests;
 public sealed class ArchiveTreeEditorTests
 {
     [Fact]
+    public void RestoringHistoryFollowsRenamedFoldersAndFallsBackToTheNearestSurvivingParent()
+    {
+        var root = ArchiveFolderNode.CreateRoot();
+        var maps = ArchiveTreeEditor.CreateFolder(root, "maps");
+        var episode = ArchiveTreeEditor.CreateFolder(maps, "episode");
+        var snapshot = ArchiveTreeEditor.CreateFolderSnapshot(root);
+        ArchiveTreeEditor.Rename(episode, "renamed");
+        var newFolder = ArchiveTreeEditor.CreateFolder(episode, "added");
+
+        var restored = ArchiveTreeEditor.RestoreFolderSnapshot(root, snapshot, newFolder);
+
+        Assert.Equal("/maps/episode", restored.FullPath);
+        Assert.Same(root.Folders[0].Folders[0], restored);
+    }
+
+    [Fact]
     public void ReplacementAtTheEntryLimitCountsOnlyTheResultingTree()
     {
         var root = ArchiveFolderNode.CreateRoot();

@@ -35,13 +35,21 @@ Notable user-visible changes are documented here.
   size, and depth limits against the real document, less the item being
   replaced, so an oversized replacement is refused while it reads instead of
   after the whole tree is in memory.
-- macOS can write its "back up before saving" copy again: the App Sandbox only
-  permits a declared related item, so the backup is now written beside the
-  archive as `name.bak` through a file coordinator, and a backup that still
-  cannot be written says so instead of failing silently.
-- macOS Command-X, Command-V, and Command-A now reach the toolbar search field
-  and inline renames while text is being edited, rather than being taken by the
-  archive commands.
+- macOS writes backups beside each archive using separate .pakbak, .pk3bak
+  and .kpfbak extensions. Saving leaves existing .bak files and directories
+  alone. Windows and Linux now report failed backups.
+- Fixed the Windows build after removing the unused logging package.
+- Windows and Linux reject PK3 and KPF entries that fail their CRC32 checks.
+- macOS reopens empty PK3 and KPF archives, reads Windows-style ZIP paths
+  and extracts the selected archive even when its name contains brackets.
+- Invalid PCX dimensions no longer crash the macOS details view.
+- Editing search text or a filename on macOS and Linux no longer triggers
+  archive shortcuts. Opening a folder in Linux search clears the search.
+- Windows and Linux keep the current folder in view across Undo and Redo.
+  Enter opens supported models in the same viewer as a double-click.
+- macOS cleans up older temporary copies used for drag, Copy and Open
+  while preserving files still on the clipboard.
+- Linux settings and file manager prompts now include KPF archives.
 - The macOS app builds again: the previous release left behind call sites for a
   renamed helper, deleted inline-rename state, and a file-private image renderer
   used from another file.
