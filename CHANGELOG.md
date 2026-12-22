@@ -4,8 +4,35 @@ Notable user-visible changes are documented here.
 
 ## Unreleased
 
+### Added
+
+- Linux catches up with Windows and macOS. New on Linux:
+  - Click the archive's name above the item list to rename the file on disk.
+  - New Folder creates the folder at once and starts an inline rename. Inline
+    renames select the name without its extension and hand the keyboard back to
+    the list when they end.
+  - The details view sorts by any column, folders first, and keeps that order
+    across folders and views. Its column order and widths are remembered.
+  - Ctrl+F jumps to the search box, Escape clears it, and a search without
+    matches says so. Ctrl+Plus and Ctrl+Minus zoom the large icons.
+  - Skyboxes open inside Quick Preview, with buttons to switch between the flat
+    image and the skybox. Space on a playable demo opens it in the browser.
+  - Get Info shows the item's thumbnail, places its windows side by side, and
+    closes them when their item leaves the archive.
+  - Open PAK Folder selects the archive in file managers that support it, and
+    dragging near the edge of a list or the folder tree scrolls it.
+
+### Changed
+
+- On Linux, menus and toolbar buttons now switch off when they do not apply,
+  the View menu marks the current view, icons are drawn rather than emoji, and
+  the context menu, dialogs, and window title read as they do on Windows. Opening
+  an archive from a window that is still blank reuses that window.
+
 ### Fixed
 
+- The Linux skybox viewer shows the skybox. It waited for a size before drawing
+  and had no size until it had drawn, so it always stayed empty.
 - macOS pastes files copied in Finder again. The paste command's enabled state
   was read only while a window redrew, so a file copied while PakScape sat in
   the background left Edit > Paste, and with it Command-V, switched off until

@@ -35,6 +35,30 @@ public sealed class ArchiveThumbnailService : IDisposable
             generation = _generation;
         }
 
+        var thumbnail = CreateThumbnail(node);
+
+        lock (_sync)
+        {
+            if (_disposed || generation != _generation)
+            {
+                thumbnail?.Dispose();
+                return null;
+            }
+
+            if (_cache.TryGetValue(node, out var cached))
+            {
+                thumbnail?.Dispose();
+                return cached;
+            }
+
+            _cache[node] = thumbnail;
+            return thumbnail;
+        }
+    }
+
+    /// <summary>Renders a thumbnail outside the cache; the caller owns and disposes it.</summary>
+    public static Bitmap? CreateThumbnail(ArchiveNode node)
+    {
         Bitmap? thumbnail = null;
         GenerationSlots.Wait();
         try
@@ -69,24 +93,7 @@ public sealed class ArchiveThumbnailService : IDisposable
         {
             GenerationSlots.Release();
         }
-
-        lock (_sync)
-        {
-            if (_disposed || generation != _generation)
-            {
-                thumbnail?.Dispose();
-                return null;
-            }
-
-            if (_cache.TryGetValue(node, out var cached))
-            {
-                thumbnail?.Dispose();
-                return cached;
-            }
-
-            _cache[node] = thumbnail;
-            return thumbnail;
-        }
+        return thumbnail;
     }
 
     private static bool IsNativeModelThumbnail(ArchiveFileNode file) =>

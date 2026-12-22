@@ -2,7 +2,9 @@ using System.Collections.Specialized;
 using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -36,6 +38,7 @@ public partial class MainWindow : Window
     private static readonly DataFormat<byte[]> ArchiveItemDragFormat =
         DataFormat.CreateBytesApplicationFormat("org.pakscape.archive-item-drag");
     private const string DropTargetClass = "drop-target";
+    private const double DragAutoScrollMargin = 24;
     private MainWindowViewModel? _viewModel;
     private IArchiveFileTransferService? _fileTransferService;
     private string? _startupPath;
@@ -43,7 +46,6 @@ public partial class MainWindow : Window
     private bool _closeConfirmed;
     private bool _isCloseConfirmationPending;
     private PreviewWindow? _previewWindow;
-    private SkyboxPreviewWindow? _skyboxPreviewWindow;
     private PointerPressedEventArgs? _dragTriggerEvent;
     private Point? _dragStartPoint;
     private Control? _dragSource;
@@ -70,12 +72,16 @@ public partial class MainWindow : Window
     private ArchiveItemViewModel? _pendingRenameItem;
     private Control? _renameClickSource;
     private Point? _renameClickOrigin;
-    private readonly Dictionary<ArchiveNode, ItemInfoWindow> _itemInfoWindows =
-        new(ReferenceEqualityComparer.Instance);
+    private readonly ItemInfoWindowService _itemInfoWindows;
+    private XdgDetailsColumnLayoutService? _columnLayoutService;
+    private double[] _pressedColumnWidths = [];
+    private TextBox? _editMenuTarget;
 
     public MainWindow()
     {
         InitializeComponent();
+        _itemInfoWindows = new ItemInfoWindowService(this);
+        AddHandler(InputElement.GotFocusEvent, OnFocusMoved, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(InputElement.KeyDownEvent, OnArchiveShortcut, RoutingStrategies.Tunnel);
         ArchiveGrid.AddHandler(
             InputElement.KeyDownEvent,
@@ -97,6 +103,15 @@ public partial class MainWindow : Window
                 OnArchiveGridPointerReleased,
                 RoutingStrategies.Tunnel);
         }
+        ArchiveGrid.AddHandler(
+            InputElement.PointerPressedEvent,
+            (_, _) => _pressedColumnWidths = GetDetailsColumnWidths(),
+            RoutingStrategies.Tunnel);
+        ArchiveGrid.AddHandler(
+            InputElement.PointerReleasedEvent,
+            (_, _) => SaveResizedDetailsColumns(),
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         FolderSplitter.DragStarted += OnFolderSplitterDragStarted;
         FolderSplitter.DragCompleted += OnFolderSplitterDragCompleted;
 
@@ -124,7 +139,8 @@ public partial class MainWindow : Window
         MainWindowViewModel viewModel,
         IArchiveFileTransferService fileTransferService,
         string? startupPath,
-        string initialFormatId = "pak")
+        string initialFormatId = "pak",
+        XdgDetailsColumnLayoutService? columnLayoutService = null)
     {
         ArgumentNullException.ThrowIfNull(viewModel);
         ArgumentNullException.ThrowIfNull(fileTransferService);
@@ -137,7 +153,12 @@ public partial class MainWindow : Window
         _fileTransferService = fileTransferService;
         _startupPath = startupPath;
         _initialFormatId = initialFormatId;
+        _columnLayoutService = columnLayoutService;
         DataContext = viewModel;
+        ApplyDetailsColumnLayout(columnLayoutService?.Load() ?? []);
+        UpdateDetailsColumnHeaders();
+        viewModel.ArchiveTreeChanged += (_, _) =>
+            _itemInfoWindows.CloseMissingFrom(viewModel.Document?.Root);
         AttachArchiveContextMenus(viewModel);
 
         Opened += OnOpened;
@@ -162,26 +183,21 @@ public partial class MainWindow : Window
 
     private ContextMenu CreateArchiveContextMenu(MainWindowViewModel viewModel)
     {
-        var quickPreview = new MenuItem { Header = "Quick Preview" };
-        quickPreview.Click += OnQuickPreviewClick;
-        var viewSkybox = new MenuItem { Header = "View Skybox" };
-        viewSkybox.Click += OnViewSkyboxClick;
-        var cut = new MenuItem { Header = "Cut" };
-        cut.Click += OnCutClick;
-        var copy = new MenuItem { Header = "Copy" };
-        copy.Click += OnCopyClick;
-        var paste = new MenuItem { Header = "Paste" };
-        paste.Click += OnPasteClick;
+        var quickPreview = CreateMenuItem("Quick Preview", OnQuickPreviewClick, "Space");
+        var viewSkybox = CreateMenuItem("View Skybox", OnViewSkyboxClick);
+        var cut = CreateMenuItem("Cut", OnCutClick, "Ctrl+X");
+        var copy = CreateMenuItem("Copy", OnCopyClick, "Ctrl+C");
+        var paste = CreateMenuItem("Paste", OnPasteClick, "Ctrl+V");
 
         var saveImageAs = new MenuItem
         {
             Header = "Save As",
             ItemsSource = new[]
             {
-                SaveImageMenuItem("LMP...", "lmp", viewModel),
-                SaveImageMenuItem("JPEG...", "jpg", viewModel),
-                SaveImageMenuItem("PNG...", "png", viewModel),
-                SaveImageMenuItem("TGA...", "tga", viewModel),
+                SaveImageMenuItem("LMP…", "lmp", viewModel),
+                SaveImageMenuItem("JPEG…", "jpg", viewModel),
+                SaveImageMenuItem("PNG…", "png", viewModel),
+                SaveImageMenuItem("TGA…", "tga", viewModel),
             },
         };
 
@@ -190,10 +206,10 @@ public partial class MainWindow : Window
             Header = "Save Model Skins As",
             ItemsSource = new[]
             {
-                SaveModelSkinMenuItem("LMP...", "lmp", viewModel),
-                SaveModelSkinMenuItem("JPEG...", "jpg", viewModel),
-                SaveModelSkinMenuItem("PNG...", "png", viewModel),
-                SaveModelSkinMenuItem("TGA...", "tga", viewModel),
+                SaveModelSkinMenuItem("LMP…", "lmp", viewModel),
+                SaveModelSkinMenuItem("JPEG…", "jpg", viewModel),
+                SaveModelSkinMenuItem("PNG…", "png", viewModel),
+                SaveModelSkinMenuItem("TGA…", "tga", viewModel),
             },
         };
         var saveBspTexturesAs = new MenuItem
@@ -201,10 +217,10 @@ public partial class MainWindow : Window
             Header = "Save BSP Textures As",
             ItemsSource = new[]
             {
-                SaveBspTextureMenuItem("LMP...", "lmp", viewModel),
-                SaveBspTextureMenuItem("JPEG...", "jpg", viewModel),
-                SaveBspTextureMenuItem("PNG...", "png", viewModel),
-                SaveBspTextureMenuItem("TGA...", "tga", viewModel),
+                SaveBspTextureMenuItem("LMP…", "lmp", viewModel),
+                SaveBspTextureMenuItem("JPEG…", "jpg", viewModel),
+                SaveBspTextureMenuItem("PNG…", "png", viewModel),
+                SaveBspTextureMenuItem("TGA…", "tga", viewModel),
             },
         };
         var saveWadTexturesAs = new MenuItem
@@ -212,42 +228,39 @@ public partial class MainWindow : Window
             Header = "Save WAD Textures As",
             ItemsSource = new[]
             {
-                SaveWadTextureMenuItem("LMP...", "lmp", viewModel),
-                SaveWadTextureMenuItem("JPEG...", "jpg", viewModel),
-                SaveWadTextureMenuItem("PNG...", "png", viewModel),
-                SaveWadTextureMenuItem("TGA...", "tga", viewModel),
+                SaveWadTextureMenuItem("LMP…", "lmp", viewModel),
+                SaveWadTextureMenuItem("JPEG…", "jpg", viewModel),
+                SaveWadTextureMenuItem("PNG…", "png", viewModel),
+                SaveWadTextureMenuItem("TGA…", "tga", viewModel),
             },
         };
 
+        var playDemo = CreateMenuItem("Play Demo in Browser…", viewModel.PlayDemoInBrowserCommand);
         var contextMenu = new ContextMenu
         {
             ItemsSource = new object[]
             {
-                new MenuItem { Header = "Open", Command = viewModel.OpenSelectedCommand },
+                CreateMenuItem("Open", viewModel.OpenSelectedCommand, "Enter"),
                 quickPreview,
                 viewSkybox,
-                new MenuItem
-                {
-                    Header = "Play Demo in Browser...",
-                    Command = viewModel.PlayDemoInBrowserCommand,
-                },
+                CreateMenuItem("Get Info", viewModel.GetInfoCommand, "Alt+Enter"),
+                playDemo,
                 new Separator(),
                 cut,
                 copy,
                 paste,
                 new Separator(),
-                new MenuItem { Header = "Add Files...", Command = viewModel.ContextAddFilesCommand },
-                new MenuItem { Header = "Add Folder...", Command = viewModel.ContextAddFolderCommand },
-                new MenuItem { Header = "New Folder...", Command = viewModel.ContextNewFolderCommand },
+                CreateMenuItem("Add Files…", viewModel.ContextAddFilesCommand),
+                CreateMenuItem("Add Folder…", viewModel.ContextAddFolderCommand),
+                CreateMenuItem("New Folder", viewModel.ContextNewFolderCommand),
                 new Separator(),
-                new MenuItem { Header = "Export...", Command = viewModel.ExportCommand },
+                CreateMenuItem("Export…", viewModel.ExportCommand),
                 saveImageAs,
                 saveSkinAs,
                 saveBspTexturesAs,
                 saveWadTexturesAs,
-                new MenuItem { Header = "Rename...", Command = viewModel.RenameCommand },
-                new MenuItem { Header = "Delete", Command = viewModel.DeleteCommand },
-                new MenuItem { Header = "Get Info", Command = viewModel.GetInfoCommand },
+                CreateMenuItem("Rename", viewModel.RenameCommand, "F2"),
+                CreateMenuItem("Delete", viewModel.DeleteCommand, "Delete"),
             },
         };
         contextMenu.Opened += (_, _) =>
@@ -259,8 +272,52 @@ public partial class MainWindow : Window
             saveBspTexturesAs.IsVisible = viewModel.HasBspTextureSaveOptions;
             saveWadTexturesAs.IsVisible = viewModel.HasWadTextureSaveOptions;
             viewSkybox.IsVisible = viewModel.HasSkyboxPreview;
+            quickPreview.IsEnabled = viewModel.SelectedNodes.Count > 0;
+            cut.IsEnabled = copy.IsEnabled = viewModel.CanCopySelection;
+            _ = UpdatePasteItemAsync(paste);
         };
+        /* The clicked item has already run by now, so it saw the target. */
+        contextMenu.Closed += (_, _) => viewModel.SetContextTarget(null);
         return contextMenu;
+    }
+
+    private static MenuItem CreateMenuItem(
+        string header,
+        EventHandler<RoutedEventArgs> onClick,
+        string? gesture = null)
+    {
+        var item = new MenuItem { Header = header, InputGesture = ParseGesture(gesture) };
+        item.Click += onClick;
+        return item;
+    }
+
+    private static MenuItem CreateMenuItem(
+        string header,
+        System.Windows.Input.ICommand command,
+        string? gesture = null) =>
+        new() { Header = header, Command = command, InputGesture = ParseGesture(gesture) };
+
+    private static KeyGesture? ParseGesture(string? gesture) =>
+        gesture is null ? null : KeyGesture.Parse(gesture);
+
+    /// <summary>Paste is only useful for items cut or copied here, or files from the file manager.</summary>
+    private async Task UpdatePasteItemAsync(MenuItem paste)
+    {
+        paste.IsEnabled = ViewModel.CanPasteIntoCurrentFolder && ViewModel.HasInternalClipboard;
+        if (paste.IsEnabled || !ViewModel.CanPasteIntoCurrentFolder || Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        try
+        {
+            var formats = await clipboard.GetDataFormatsAsync();
+            paste.IsEnabled = formats.Contains(DataFormat.File);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            /* An unreadable clipboard has nothing to offer; leave the item disabled. */
+        }
     }
 
     private static MenuItem SaveImageMenuItem(
@@ -274,42 +331,12 @@ public partial class MainWindow : Window
             CommandParameter = formatId,
         };
 
-    private void OnViewSkyboxClick(object? sender, RoutedEventArgs e)
-    {
-        var faceSet = ViewModel.SelectedNodes.Count == 1
-            ? SkyboxFaceSet.Find(ViewModel.SelectedNodes[0])
-            : null;
-        if (faceSet is null)
-        {
-            return;
-        }
-        try
-        {
-            _skyboxPreviewWindow?.Close();
-            var window = new SkyboxPreviewWindow(faceSet);
-            window.Closed += (_, _) =>
-            {
-                if (ReferenceEquals(_skyboxPreviewWindow, window))
-                {
-                    _skyboxPreviewWindow = null;
-                }
-            };
-            _skyboxPreviewWindow = window;
-            window.Show(this);
-        }
-        catch (Exception exception)
-        {
-            var dialog = new MessageDialogWindow(
-                "Unable to Preview Skybox",
-                exception.Message,
-                MessageDialogButtons.Ok);
-            _ = dialog.ShowDialog<MessageDialogResult>(this);
-        }
-    }
+    private void OnViewSkyboxClick(object? sender, RoutedEventArgs e) =>
+        ShowQuickPreview(ViewModel.SelectedNodes, showSkybox: true);
 
     private void OnGetInfoRequested(object? sender, EventArgs e)
     {
-        const int maximumWindows = 32;
+        const int maximumWindows = ItemInfoWindowService.MaximumWindows;
         var nodes = ViewModel.InfoNodes
             .Distinct()
             .Take(maximumWindows + 1)
@@ -326,16 +353,7 @@ public partial class MainWindow : Window
 
         foreach (var node in nodes)
         {
-            if (_itemInfoWindows.TryGetValue(node, out var existing))
-            {
-                existing.Activate();
-                continue;
-            }
-
-            var window = new ItemInfoWindow(node, ViewModel.ArchiveDisplayName);
-            window.Closed += (_, _) => _itemInfoWindows.Remove(node);
-            _itemInfoWindows[node] = window;
-            window.Show(this);
+            _itemInfoWindows.Show(node, ViewModel.ArchiveDisplayName);
         }
     }
 
@@ -347,11 +365,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void OnOpenWindowRequested(string path)
+    private void OnOpenWindowRequested(string path)
     {
         if (Application.Current is App app)
         {
-            app.OpenArchiveWindow(path);
+            app.OpenArchiveWindow(path, requester: this);
         }
     }
 
@@ -359,13 +377,100 @@ public partial class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var editor = FindActiveInlineRenameEditor();
-            if (editor is not null)
+            if (ViewModel.SelectedItem is { IsRenaming: true } item)
             {
-                editor.Focus();
-                editor.SelectAll();
+                foreach (var other in ViewModel.CurrentItems)
+                {
+                    if (other.IsRenaming && !ReferenceEquals(other, item))
+                    {
+                        other.EndRenaming();
+                    }
+                }
+
+                /* A new or distant item has no editor to focus until it is scrolled into view. */
+                ScrollSelectionIntoView(null, item);
+                UpdateLayout();
+            }
+
+            if (FindActiveInlineRenameEditor() is { DataContext: ArchiveItemViewModel active } editor)
+            {
+                FocusNameEditor(editor, active.EditName, isFile: !active.IsFolder);
             }
         });
+    }
+
+    /// <summary>Focuses a name editor with the name selected, leaving a file's extension out.</summary>
+    private static void FocusNameEditor(TextBox editor, string name, bool isFile)
+    {
+        editor.Focus();
+        var stemLength = isFile ? name.Length - Path.GetExtension(name).Length : name.Length;
+        editor.SelectionStart = 0;
+        editor.SelectionEnd = stemLength > 0 ? stemLength : name.Length;
+    }
+
+    private Control VisibleItemsView =>
+        LargeIconsList.IsVisible ? LargeIconsList
+        : SmallIconsList.IsVisible ? SmallIconsList
+        : ArchiveList.IsVisible ? ArchiveList
+        : ArchiveGrid;
+
+    /// <summary>Returns the keyboard to the item list once a name editor closes.</summary>
+    private void FocusItemsView() => Dispatcher.UIThread.Post(() =>
+    {
+        var view = VisibleItemsView;
+        if (view is ListBox list &&
+            ViewModel.SelectedItem is { } item &&
+            list.ContainerFromItem(item) is { } container)
+        {
+            container.Focus();
+            return;
+        }
+        view.Focus();
+    });
+
+    private void OnArchiveNamePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton != MouseButton.Left || !ViewModel.CanRenameArchive)
+        {
+            return;
+        }
+
+        ViewModel.BeginArchiveRename();
+        e.Handled = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ViewModel.IsRenamingArchive)
+            {
+                FocusNameEditor(ArchiveNameEditor, ViewModel.ArchiveEditName, isFile: true);
+            }
+        });
+    }
+
+    private async void OnArchiveNameEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ViewModel.CancelArchiveRename();
+            FocusItemsView();
+        }
+        else if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            await ViewModel.CommitArchiveRenameAsync(ArchiveNameEditor.Text ?? string.Empty);
+            FocusItemsView();
+        }
+    }
+
+    private async void OnArchiveNameEditorLostFocus(object? sender, RoutedEventArgs e) =>
+        await CommitOpenArchiveRenameAsync();
+
+    private async Task CommitOpenArchiveRenameAsync()
+    {
+        if (ViewModel.IsRenamingArchive)
+        {
+            await ViewModel.CommitArchiveRenameAsync(ArchiveNameEditor.Text ?? string.Empty);
+        }
     }
 
     private TextBox? FindActiveInlineRenameEditor() =>
@@ -383,11 +488,12 @@ public partial class MainWindow : Window
     {
         if (e.Source is Visual visual &&
             (visual as TextBox ?? visual.FindAncestorOfType<TextBox>()) is { } clicked &&
-            clicked.Classes.Contains("inline-rename"))
+            (clicked.Classes.Contains("inline-rename") || ReferenceEquals(clicked, ArchiveNameEditor)))
         {
             return;
         }
 
+        await CommitOpenArchiveRenameAsync();
         if (FindActiveInlineRenameEditor() is { DataContext: ArchiveItemViewModel item } editor)
         {
             await CommitInlineRenameAsync(item, editor.Text ?? string.Empty);
@@ -508,11 +614,15 @@ public partial class MainWindow : Window
         {
             item.EndRenaming();
             e.Handled = true;
+            FocusItemsView();
         }
         else if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            await CommitInlineRenameAsync(item, editor.Text ?? string.Empty);
+            if (await CommitInlineRenameAsync(item, editor.Text ?? string.Empty))
+            {
+                FocusItemsView();
+            }
         }
     }
 
@@ -524,20 +634,22 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task CommitInlineRenameAsync(ArchiveItemViewModel item, string name)
+    private async Task<bool> CommitInlineRenameAsync(ArchiveItemViewModel item, string name)
     {
         if (_isCommittingRename)
         {
-            return;
+            return false;
         }
         _isCommittingRename = true;
         try
         {
-            if (!await ViewModel.CommitItemRenameAsync(item, name))
+            if (await ViewModel.CommitItemRenameAsync(item, name))
             {
-                item.BeginRenaming();
-                OnRenameRequested(this, EventArgs.Empty);
+                return true;
             }
+            item.BeginRenaming();
+            OnRenameRequested(this, EventArgs.Empty);
+            return false;
         }
         finally
         {
@@ -859,6 +971,80 @@ public partial class MainWindow : Window
         return Math.Clamp(width, 0, available);
     }
 
+    private void OnDetailsSorting(object? sender, DataGridColumnEventArgs e)
+    {
+        /* The view model sorts, so the order also holds in the other views and between folders. */
+        e.Handled = true;
+        if (Enum.TryParse<ArchiveSortColumn>(GetColumnKey(e.Column), out var column))
+        {
+            ViewModel.SortBy(column);
+            UpdateDetailsColumnHeaders();
+        }
+    }
+
+    private void UpdateDetailsColumnHeaders()
+    {
+        foreach (var column in ArchiveGrid.Columns)
+        {
+            var title = GetColumnKey(column);
+            column.Header = title == ViewModel.SortColumn.ToString()
+                ? $"{title} {(ViewModel.IsSortDescending ? "▼" : "▲")}"
+                : title;
+        }
+    }
+
+    private void OnDetailsColumnReordered(object? sender, DataGridColumnEventArgs e) => SaveDetailsColumnLayout();
+
+    private double[] GetDetailsColumnWidths() =>
+        ArchiveGrid.Columns.Select(column => column.ActualWidth).ToArray();
+
+    private void SaveResizedDetailsColumns()
+    {
+        var widths = GetDetailsColumnWidths();
+        if (_pressedColumnWidths.Length == widths.Length &&
+            widths.Zip(_pressedColumnWidths).Any(pair => Math.Abs(pair.First - pair.Second) > 0.5))
+        {
+            SaveDetailsColumnLayout();
+        }
+        _pressedColumnWidths = [];
+    }
+
+    private void SaveDetailsColumnLayout()
+    {
+        /* Widths are unknown until the details view has been shown. */
+        if (_columnLayoutService is null || ArchiveGrid.Columns.Any(column => column.ActualWidth <= 0))
+        {
+            return;
+        }
+
+        _columnLayoutService.Save(ArchiveGrid.Columns
+            .OrderBy(column => column.DisplayIndex)
+            .Select(column => new DetailsColumnState(GetColumnKey(column), column.ActualWidth))
+            .ToList());
+    }
+
+    /// <summary>
+    /// Restores saved order and widths. A saved layout that does not cover exactly the
+    /// current columns is ignored, which leaves the default one.
+    /// </summary>
+    private void ApplyDetailsColumnLayout(IReadOnlyList<DetailsColumnState> layout)
+    {
+        var columns = ArchiveGrid.Columns.ToDictionary(GetColumnKey, StringComparer.OrdinalIgnoreCase);
+        if (layout.Count != columns.Count || layout.Any(state => !columns.ContainsKey(state.Key)))
+        {
+            return;
+        }
+
+        for (var index = 0; index < layout.Count; index++)
+        {
+            var column = columns[layout[index].Key];
+            column.DisplayIndex = index;
+            column.Width = new DataGridLength(layout[index].Weight, DataGridLengthUnitType.Star);
+        }
+    }
+
+    private static string GetColumnKey(DataGridColumn column) => column.Tag as string ?? string.Empty;
+
     private void OnRecentFilesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RebuildRecentFilesMenu();
@@ -982,11 +1168,52 @@ public partial class MainWindow : Window
 
     // Avalonia checks Window.KeyBindings before a TextBox can handle editing keys.
     // Route the overlapping gestures here, leaving the editor's native behavior intact.
-    private void OnArchiveShortcut(object? sender, KeyEventArgs e)
+    private async void OnArchiveShortcut(object? sender, KeyEventArgs e)
     {
-        if (_viewModel is null ||
-            e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is not null)
+        if (_viewModel is null)
         {
+            return;
+        }
+
+        if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+        {
+            e.Handled = true;
+            ArchiveSearchBox.Focus();
+            ArchiveSearchBox.SelectAll();
+            return;
+        }
+
+        if (e.Key == Key.Escape &&
+            ArchiveSearchBox.IsKeyboardFocusWithin &&
+            ViewModel.SearchText.Length > 0)
+        {
+            e.Handled = true;
+            ViewModel.SearchText = string.Empty;
+            return;
+        }
+
+        if (GetZoomCommand(e) is { } zoomCommand)
+        {
+            e.Handled = true;
+            if (zoomCommand.CanExecute(null))
+            {
+                zoomCommand.Execute(null);
+            }
+            return;
+        }
+
+        if (e.Source is Visual source &&
+            (source.FindAncestorOfType<TextBox>(includeSelf: true) is not null ||
+             source.FindAncestorOfType<MenuItem>(includeSelf: true) is not null))
+        {
+            return;
+        }
+
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.X or Key.C or Key.V or Key.A)
+        {
+            e.Handled = true;
+            CancelPendingRenameClick();
+            await RunEditShortcutAsync(e.Key);
             return;
         }
 
@@ -1008,7 +1235,34 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnArchiveGridKeyDown(object? sender, KeyEventArgs e)
+    private System.Windows.Input.ICommand? GetZoomCommand(KeyEventArgs e) => (e.KeyModifiers, e.Key) switch
+    {
+        (KeyModifiers.Control, Key.OemPlus or Key.Add) or
+            (KeyModifiers.Control | KeyModifiers.Shift, Key.OemPlus) => ViewModel.ZoomInIconsCommand,
+        (KeyModifiers.Control, Key.OemMinus or Key.Subtract) => ViewModel.ZoomOutIconsCommand,
+        _ => null,
+    };
+
+    private async Task RunEditShortcutAsync(Key key)
+    {
+        switch (key)
+        {
+            case Key.X:
+                await CopyToClipboardAsync(isCut: true);
+                break;
+            case Key.C:
+                await CopyToClipboardAsync(isCut: false);
+                break;
+            case Key.V:
+                await PasteFromClipboardAsync();
+                break;
+            case Key.A:
+                SelectAllVisibleItems(null);
+                break;
+        }
+    }
+
+    private void OnArchiveGridKeyDown(object? sender, KeyEventArgs e)
     {
         CancelPendingRenameClick();
         if (e.Source is TextBox)
@@ -1026,32 +1280,6 @@ public partial class MainWindow : Window
         if (TryTypeSelect(sender, e))
         {
             e.Handled = true;
-            return;
-        }
-
-        if (e.KeyModifiers != KeyModifiers.Control)
-        {
-            return;
-        }
-
-        switch (e.Key)
-        {
-            case Key.X:
-                await CopyToClipboardAsync(isCut: true);
-                e.Handled = true;
-                break;
-            case Key.C:
-                await CopyToClipboardAsync(isCut: false);
-                e.Handled = true;
-                break;
-            case Key.V:
-                await PasteFromClipboardAsync();
-                e.Handled = true;
-                break;
-            case Key.A:
-                SelectAllVisibleItems(sender);
-                e.Handled = true;
-                break;
         }
     }
 
@@ -1148,22 +1376,83 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnCutClick(object? sender, RoutedEventArgs e) =>
+    /// <summary>
+    /// Remembers the text box being edited. Opening the menu moves focus onto the menu, so
+    /// the Edit commands need to know where the keyboard was.
+    /// </summary>
+    private void OnFocusMoved(object? sender, FocusChangedEventArgs e)
+    {
+        if (e.Source is Visual source && source.FindAncestorOfType<MenuBase>(includeSelf: true) is null)
+        {
+            _editMenuTarget = source.FindAncestorOfType<TextBox>(includeSelf: true);
+        }
+    }
+
+    private TextBox? EditMenuTarget =>
+        _editMenuTarget is { IsEffectivelyVisible: true } target ? target : null;
+
+    private void OnEditMenuOpened(object? sender, RoutedEventArgs e)
+    {
+        if (EditMenuTarget is { } target)
+        {
+            EditCutMenuItem.IsEnabled = target.CanCut;
+            EditCopyMenuItem.IsEnabled = target.CanCopy;
+            EditPasteMenuItem.IsEnabled = target.CanPaste;
+            return;
+        }
+
+        EditCutMenuItem.IsEnabled = EditCopyMenuItem.IsEnabled = ViewModel.CanCopySelection;
+        _ = UpdatePasteItemAsync(EditPasteMenuItem);
+    }
+
+    private async void OnCutClick(object? sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, EditCutMenuItem) && EditMenuTarget is { } target)
+        {
+            target.Cut();
+            return;
+        }
         await CopyToClipboardAsync(isCut: true);
+    }
 
-    private async void OnCopyClick(object? sender, RoutedEventArgs e) =>
+    private async void OnCopyClick(object? sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, EditCopyMenuItem) && EditMenuTarget is { } target)
+        {
+            target.Copy();
+            return;
+        }
         await CopyToClipboardAsync(isCut: false);
+    }
 
-    private async void OnPasteClick(object? sender, RoutedEventArgs e) =>
+    private async void OnPasteClick(object? sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, EditPasteMenuItem) && EditMenuTarget is { } target)
+        {
+            target.Paste();
+            return;
+        }
         await PasteFromClipboardAsync();
+    }
 
     private void OnSelectAllClick(object? sender, RoutedEventArgs e)
     {
+        if (EditMenuTarget is { } target)
+        {
+            target.Focus();
+            target.SelectAll();
+            return;
+        }
         SelectAllVisibleItems(null);
     }
 
     private async Task CopyToClipboardAsync(bool isCut)
     {
+        if (!ViewModel.CanCopySelection)
+        {
+            return;
+        }
+
         var paths = ViewModel.CopySelection(isCut);
         var clipboardId = ViewModel.PendingClipboardId;
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -1189,7 +1478,7 @@ public partial class MainWindow : Window
                 ((IDataTransfer)transfer).Dispose();
             }
             ViewModel.CancelPendingClipboardTransfer();
-            await ShowTransferErrorAsync(isCut ? "Unable to cut selection" : "Unable to copy selection", exception);
+            await ShowTransferErrorAsync(isCut ? "Cut Failed" : "Copy Failed", exception);
         }
     }
 
@@ -1232,7 +1521,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            await ShowTransferErrorAsync("Unable to paste", exception);
+            await ShowTransferErrorAsync("Paste Failed", exception);
         }
     }
 
@@ -1256,6 +1545,14 @@ public partial class MainWindow : Window
             {
                 listBox.SelectedItems?.Clear();
                 listBoxItem.IsSelected = true;
+            }
+            else if (dataGridRow is null &&
+                     listBoxItem is null &&
+                     selectionVisual.FindAncestorOfType<DataGridColumnHeader>(includeSelf: true) is null &&
+                     selectionVisual.FindAncestorOfType<ScrollBar>(includeSelf: true) is null)
+            {
+                // The menu for empty space acts on the current folder, not on a leftover selection.
+                UpdateSelection([]);
             }
             return;
         }
@@ -1380,12 +1677,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             if (result == DragDropEffects.None && exportError is not null)
             {
-                await ShowTransferErrorAsync("Unable to drag selection", exportError);
+                await ShowTransferErrorAsync("Unable to Drag Selection", exportError);
             }
         }
         catch (Exception exception)
         {
-            await ShowTransferErrorAsync("Unable to drag selection", exception);
+            await ShowTransferErrorAsync("Unable to Drag Selection", exception);
         }
         finally
         {
@@ -1494,10 +1791,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (ViewModel.PlayDemoInBrowserCommand.CanExecute(null))
+        {
+            ViewModel.PlayDemoInBrowserCommand.Execute(null);
+            return;
+        }
+
         ShowQuickPreview(ViewModel.SelectedNodes);
     }
 
-    private void ShowQuickPreview(IReadOnlyList<ArchiveNode> nodes)
+    private void ShowQuickPreview(IReadOnlyList<ArchiveNode> nodes, bool showSkybox = false)
     {
         if (nodes.Count == 0)
         {
@@ -1512,7 +1815,7 @@ public partial class MainWindow : Window
 
         try
         {
-            var previewWindow = new PreviewWindow(nodes);
+            var previewWindow = new PreviewWindow(nodes, showSkybox);
             previewWindow.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_previewWindow, previewWindow))
@@ -1534,7 +1837,7 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             var dialog = new MessageDialogWindow(
-                "Unable to preview selection",
+                "Unable to Preview Selection",
                 exception.Message,
                 MessageDialogButtons.Ok);
             _ = dialog.ShowDialog<MessageDialogResult>(this);
@@ -1593,7 +1896,68 @@ public partial class MainWindow : Window
         e.DragEffects = GetDropEffect(e, folder, GetArchiveItemDrag(e));
         // Pointer-over styling does not update during a drag, so mark the target row.
         SetDropHighlight(e.DragEffects == DragDropEffects.None ? null : row);
+        ScrollDuringDrag(e);
         e.Handled = true;
+    }
+
+    /// <summary>Scrolls the folder tree or item view while a drag rests near its top or bottom edge.</summary>
+    private void ScrollDuringDrag(DragEventArgs e)
+    {
+        if (e.Source is not Visual visual)
+        {
+            return;
+        }
+
+        if (visual.FindAncestorOfType<DataGrid>(includeSelf: true) is { } grid)
+        {
+            ScrollGridDuringDrag(grid, GetDragScrollDirection(e, grid));
+            return;
+        }
+
+        if (visual.FindAncestorOfType<ScrollViewer>(includeSelf: true) is { } scrollViewer)
+        {
+            switch (GetDragScrollDirection(e, scrollViewer))
+            {
+                case < 0:
+                    scrollViewer.LineUp();
+                    break;
+                case > 0:
+                    scrollViewer.LineDown();
+                    break;
+            }
+        }
+    }
+
+    private static int GetDragScrollDirection(DragEventArgs e, Control view)
+    {
+        var y = e.GetPosition(view).Y;
+        return y < DragAutoScrollMargin ? -1
+            : y > view.Bounds.Height - DragAutoScrollMargin ? 1
+            : 0;
+    }
+
+    /// <summary>A DataGrid scrolls itself rather than through a ScrollViewer, so step by rows.</summary>
+    private void ScrollGridDuringDrag(DataGrid grid, int direction)
+    {
+        if (direction == 0)
+        {
+            return;
+        }
+
+        var items = ViewModel.CurrentItems;
+        var visibleIndexes = grid.GetVisualDescendants()
+            .OfType<DataGridRow>()
+            .Where(row => row.IsVisible)
+            .Select(row => row.DataContext is ArchiveItemViewModel item ? items.IndexOf(item) : -1)
+            .Where(index => index >= 0)
+            .ToList();
+        if (visibleIndexes.Count == 0)
+        {
+            return;
+        }
+
+        var target = direction < 0 ? visibleIndexes.Min() - 1 : visibleIndexes.Max() + 1;
+        grid.ScrollIntoView(items[Math.Clamp(target, 0, items.Count - 1)], null);
     }
 
     private void OnDragLeave(object? sender, DragEventArgs e) => SetDropHighlight(null);

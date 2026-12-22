@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading;
 using Avalonia.Threading;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PakStudio.Core.Nodes;
@@ -17,9 +18,13 @@ public sealed class ArchiveItemViewModel : ObservableObject
     private bool _isRenaming;
     private string _editName = string.Empty;
 
-    public ArchiveItemViewModel(ArchiveNode node, Func<Bitmap?>? thumbnailFactory)
+    public ArchiveItemViewModel(
+        ArchiveNode node,
+        Func<Bitmap?>? thumbnailFactory,
+        string? searchPath = null)
     {
         Node = node;
+        SearchPath = searchPath;
         _thumbnailFactory = thumbnailFactory;
         _metadata = ArchiveMetadataInspector.Inspect(node);
     }
@@ -57,6 +62,7 @@ public sealed class ArchiveItemViewModel : ObservableObject
             {
                 _thumbnail = thumbnail;
                 OnPropertyChanged(nameof(Thumbnail));
+                OnPropertyChanged(nameof(HasThumbnail));
             });
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -65,14 +71,9 @@ public sealed class ArchiveItemViewModel : ObservableObject
         }
     }
 
-    public string Icon => Node switch
-    {
-        ArchiveFolderNode => "📁",
-        ArchiveFileNode file when file.Extension.Equals(".bsp", StringComparison.OrdinalIgnoreCase) => "🗺",
-        ArchiveFileNode file when ArchivePreviewBuilder.SupportsAudioExtension(file.Extension) => "🔊",
-        ArchiveFileNode file when IsImageExtension(file.Extension) => "🖼",
-        _ => "📄",
-    };
+    public bool HasThumbnail => _thumbnail is not null;
+
+    public Geometry Icon => ArchiveIcons.ForNode(Node);
 
     public string Name => Node.Name;
 
@@ -98,46 +99,40 @@ public sealed class ArchiveItemViewModel : ObservableObject
 
     public bool IsFolder => Node is ArchiveFolderNode;
 
-    public bool IsFile => Node is ArchiveFileNode;
-
     public string TypeText => Node switch
     {
         ArchiveFolderNode => "Folder",
         ArchiveFileNode file when string.IsNullOrWhiteSpace(file.Extension) => "File",
-        ArchiveFileNode file => $"{file.Extension.TrimStart('.').ToUpperInvariant()} file",
+        ArchiveFileNode file => $"{file.Extension.TrimStart('.').ToUpperInvariant()} File",
         _ => "Item",
     };
+
+    /// <summary>The item's full path while search results span the archive; otherwise null.</summary>
+    public string? SearchPath { get; }
+
+    public string PrimaryText => SearchPath ?? Name;
+
+    public string SecondaryText => SearchPath ?? TypeText;
 
     public string DetailsText => _metadata.DetailsColumnText;
 
     public string SearchableMetadata => _metadata.SearchText;
 
-    public string SizeText => Node is ArchiveFileNode file ? FormatSize(file.Size) : "—";
+    public string SizeText => Node is ArchiveFileNode file ? FormatSize(file.Size) : "--";
 
     public long SizeBytes => Node is ArchiveFileNode file ? file.Size : 0;
 
     public string ModifiedText => Node is ArchiveFileNode { ModifiedUtc: { } modified }
         ? modified.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
-        : "—";
+        : "--";
 
     public DateTime ModifiedSortValue => Node is ArchiveFileNode file
         ? file.ModifiedUtc ?? DateTime.MinValue
         : DateTime.MinValue;
 
-    private static bool IsImageExtension(string extension)
-    {
-        return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".pcx", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".tga", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".lmp", StringComparison.OrdinalIgnoreCase);
-    }
-
     private static string FormatSize(long bytes)
     {
-        string[] units = ["B", "KiB", "MiB", "GiB"];
+        string[] units = ["B", "KB", "MB", "GB"];
         double value = bytes;
         var unitIndex = 0;
 

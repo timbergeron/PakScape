@@ -11,6 +11,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using PakScape.Linux.Controls;
+using PakScape.Linux.Models;
 using PakScape.Linux.Services;
 using PakStudio.Core.Audio;
 using PakStudio.Core.Nodes;
@@ -40,9 +41,14 @@ public sealed class PreviewWindow : Window, IDisposable
     private readonly TextBlock _audioStatusText;
     private readonly Grid _metadataPanel;
     private readonly Grid _modelPanel;
+    private readonly Grid _skyboxPanel;
+    private readonly Button _viewSkyboxButton;
+    private readonly Button _resetSkyboxButton;
+    private readonly Button _backToImageButton;
     private readonly ScrollViewer _wadGalleryPanel;
     private readonly WrapPanel _wadGalleryItems;
     private readonly List<Bitmap> _wadGalleryImages = [];
+    private readonly Avalonia.Controls.Shapes.Path _metadataIcon;
     private readonly TextBlock _metadataTypeText;
     private readonly TextBlock _metadataSizeText;
     private readonly TextBlock _metadataMessageText;
@@ -51,6 +57,8 @@ public sealed class PreviewWindow : Window, IDisposable
     private readonly Button _nextButton;
     private NativeAudioPlayer? _audioPlayer;
     private ModelPreviewControl? _modelPreview;
+    private SkyboxPreviewControl? _skyboxPreview;
+    private bool _showSkybox;
     private CancellationTokenSource? _previewCancellationSource;
     private ArchivePreview? _activePreview;
     private Bitmap? _currentImage;
@@ -61,7 +69,7 @@ public sealed class PreviewWindow : Window, IDisposable
     private bool _isClosed;
     private bool _isDisposed;
 
-    public PreviewWindow(IReadOnlyList<ArchiveNode> nodes)
+    public PreviewWindow(IReadOnlyList<ArchiveNode> nodes, bool showSkybox = false)
     {
         ArgumentNullException.ThrowIfNull(nodes);
         ArchivePreviewBuilder.ValidateSelection(nodes);
@@ -71,6 +79,7 @@ public sealed class PreviewWindow : Window, IDisposable
         }
 
         _nodes = nodes;
+        _showSkybox = showSkybox;
         _audioProgressTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(250),
@@ -96,18 +105,17 @@ public sealed class PreviewWindow : Window, IDisposable
             Opacity = 0.68,
         };
 
-        var closeButton = new Button
+        _viewSkyboxButton = new Button { Content = "View Skybox", IsVisible = false };
+        _viewSkyboxButton.Click += (_, _) => SetSkyboxMode(true);
+        _resetSkyboxButton = new Button { Content = "Reset View", IsVisible = false };
+        _resetSkyboxButton.Click += (_, _) => _skyboxPreview?.ResetView();
+        var headerActions = new StackPanel
         {
-            Content = "✕",
-            Width = 34,
-            Height = 30,
             Margin = new Thickness(12, 0, 0, 0),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _viewSkyboxButton, _resetSkyboxButton },
         };
-        closeButton.Classes.Add("preview-icon-button");
-        ToolTip.SetTip(closeButton, "Close preview (Space or Escape)");
-        closeButton.Click += (_, _) => Close();
 
         var header = new Grid
         {
@@ -122,8 +130,8 @@ public sealed class PreviewWindow : Window, IDisposable
         {
             Children = { _titleText, _subtitleText },
         });
-        Grid.SetColumn(closeButton, 1);
-        header.Children.Add(closeButton);
+        Grid.SetColumn(headerActions, 1);
+        header.Children.Add(headerActions);
 
         _imagePreview = new Image
         {
@@ -168,13 +176,13 @@ public sealed class PreviewWindow : Window, IDisposable
         };
         _imagePanel = new Border
         {
-            Background = new SolidColorBrush(Color.Parse("#181B20")),
             Child = new Grid
             {
                 Children = { _imagePreview, _bspMarkerOptionsPanel },
             },
             IsVisible = false,
         };
+        _imagePanel.Classes.Add("preview-backdrop");
 
         _textPreview = new TextBox
         {
@@ -196,12 +204,11 @@ public sealed class PreviewWindow : Window, IDisposable
 
         _audioPlayPauseButton = new Button
         {
-            Content = "▶",
+            Content = CreateIcon(ArchiveIcons.Play, isFilled: true),
             Width = 36,
             Height = 36,
             Padding = new Thickness(0),
             IsEnabled = false,
-            FontSize = 16,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
@@ -257,7 +264,7 @@ public sealed class PreviewWindow : Window, IDisposable
         {
             Width = 48,
             Height = 48,
-            Data = Geometry.Parse("M 2,8 L 6,8 L 11,3 L 11,17 L 6,12 L 2,12 Z M 14,7 C 16,9 16,11 14,13 M 17,4 C 21,8 21,12 17,16"),
+            Data = ArchiveIcons.Audio,
             Fill = Brushes.Transparent,
             StrokeThickness = 1.5,
             Stretch = Stretch.Uniform,
@@ -293,6 +300,17 @@ public sealed class PreviewWindow : Window, IDisposable
             },
         };
 
+        _metadataIcon = new Avalonia.Controls.Shapes.Path
+        {
+            Width = 72,
+            Height = 72,
+            Fill = Brushes.Transparent,
+            StrokeThickness = 1.5,
+            StrokeJoin = PenLineJoin.Round,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _metadataIcon.Classes.Add("preview-muted-icon");
         _metadataTypeText = new TextBlock
         {
             Margin = new Thickness(0, 18, 0, 0),
@@ -326,12 +344,7 @@ public sealed class PreviewWindow : Window, IDisposable
                     VerticalAlignment = VerticalAlignment.Center,
                     Children =
                     {
-                        new TextBlock
-                        {
-                            Text = "📄",
-                            FontSize = 72,
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                        },
+                        _metadataIcon,
                         _metadataTypeText,
                         _metadataSizeText,
                         _metadataMessageText,
@@ -341,6 +354,11 @@ public sealed class PreviewWindow : Window, IDisposable
         };
 
         _modelPanel = new Grid
+        {
+            IsVisible = false,
+        };
+
+        _skyboxPanel = new Grid
         {
             IsVisible = false,
         };
@@ -360,7 +378,7 @@ public sealed class PreviewWindow : Window, IDisposable
 
         var contentGrid = new Grid
         {
-            Children = { _imagePanel, _wadGalleryPanel, _modelPanel, _textPreview, _audioPanel, _metadataPanel },
+            Children = { _imagePanel, _wadGalleryPanel, _modelPanel, _skyboxPanel, _textPreview, _audioPanel, _metadataPanel },
         };
         var contentBorder = new Border
         {
@@ -373,7 +391,7 @@ public sealed class PreviewWindow : Window, IDisposable
 
         _previousButton = new Button
         {
-            Content = "←",
+            Content = CreateIcon(ArchiveIcons.Previous),
             HorizontalContentAlignment = HorizontalAlignment.Center,
         };
         _previousButton.Classes.Add("preview-icon-button");
@@ -381,7 +399,7 @@ public sealed class PreviewWindow : Window, IDisposable
         _previousButton.Click += (_, _) => Move(-1);
         _nextButton = new Button
         {
-            Content = "→",
+            Content = CreateIcon(ArchiveIcons.Next),
             Margin = new Thickness(4, 0, 0, 0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
         };
@@ -400,6 +418,13 @@ public sealed class PreviewWindow : Window, IDisposable
             Orientation = Orientation.Horizontal,
             Children = { _previousButton, _nextButton },
         };
+        _backToImageButton = new Button
+        {
+            Content = "Back to Image",
+            Margin = new Thickness(0, 0, 12, 0),
+            IsVisible = false,
+        };
+        _backToImageButton.Click += (_, _) => SetSkyboxMode(false);
         var closeHint = new TextBlock
         {
             Text = "Space or Esc to close",
@@ -415,10 +440,19 @@ public sealed class PreviewWindow : Window, IDisposable
                 new ColumnDefinition(GridLength.Star),
                 new ColumnDefinition(GridLength.Auto),
             },
-            Children = { navigation, _positionText, closeHint },
+            Children =
+            {
+                navigation,
+                _positionText,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children = { _backToImageButton, closeHint },
+                },
+            },
         };
         Grid.SetColumn(_positionText, 1);
-        Grid.SetColumn(closeHint, 2);
+        Grid.SetColumn(footer.Children[2], 2);
 
         var root = new Grid
         {
@@ -448,6 +482,11 @@ public sealed class PreviewWindow : Window, IDisposable
         var cancellationToken = _previewCancellationSource.Token;
         var generation = ++_previewGeneration;
         ResetContent();
+        if (_showSkybox && TryShowSkybox())
+        {
+            return;
+        }
+
         ArchivePreview preview;
         try
         {
@@ -477,6 +516,7 @@ public sealed class PreviewWindow : Window, IDisposable
         _positionText.Text = _nodes.Count == 1 ? "1 of 1" : $"{_index + 1:N0} of {_nodes.Count:N0}";
         _previousButton.IsEnabled = _nodes.Count > 1;
         _nextButton.IsEnabled = _nodes.Count > 1;
+        _viewSkyboxButton.IsVisible = SkyboxFaceSet.Find(_nodes[_index]) is not null;
 
         if (TryShowWadGallery())
         {
@@ -521,6 +561,87 @@ public sealed class PreviewWindow : Window, IDisposable
                 ShowMetadata(preview);
                 break;
         }
+    }
+
+    private void SetSkyboxMode(bool showSkybox)
+    {
+        _showSkybox = showSkybox;
+        _ = ShowCurrentPreviewAsync();
+    }
+
+    /// <summary>
+    /// Shows the skybox the current image belongs to. A set that cannot be decoded reports
+    /// why and leaves the caller to show the flat image.
+    /// </summary>
+    private bool TryShowSkybox()
+    {
+        try
+        {
+            var faceSet = SkyboxFaceSet.Find(_nodes[_index])
+                ?? throw new ArchivePreviewException(
+                    "The selected image is not part of a complete six-face Quake skybox.");
+            var control = new SkyboxPreviewControl(faceSet);
+            _skyboxPreview = control;
+            _skyboxPanel.Children.Add(control);
+            _skyboxPanel.IsVisible = true;
+            Title = $"{faceSet.Name} — Skybox Preview";
+            _titleText.Text = faceSet.Name;
+            _subtitleText.Text = "Drag to look around • Scroll to zoom";
+            _positionText.Text = _nodes.Count == 1 ? "1 of 1" : $"{_index + 1:N0} of {_nodes.Count:N0}";
+            _previousButton.IsEnabled = false;
+            _nextButton.IsEnabled = false;
+            _resetSkyboxButton.IsVisible = true;
+            _backToImageButton.IsVisible = true;
+            control.Focus();
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _showSkybox = false;
+            ResetContent();
+            /* Posted because a preview opened straight into its skybox is not on screen yet. */
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_isClosed)
+                {
+                    _ = new MessageDialogWindow(
+                        "Unable to Preview Skybox",
+                        exception.Message,
+                        MessageDialogButtons.Ok).ShowDialog<MessageDialogResult>(this);
+                }
+            });
+            return false;
+        }
+    }
+
+    private void ResetSkyboxPreview()
+    {
+        var control = _skyboxPreview;
+        _skyboxPreview = null;
+        _skyboxPanel.Children.Clear();
+        _skyboxPanel.IsVisible = false;
+        _viewSkyboxButton.IsVisible = false;
+        _resetSkyboxButton.IsVisible = false;
+        _backToImageButton.IsVisible = false;
+        control?.Dispose();
+    }
+
+    private static Avalonia.Controls.Shapes.Path CreateIcon(Geometry geometry, bool isFilled = false)
+    {
+        var icon = new Avalonia.Controls.Shapes.Path
+        {
+            Width = 12,
+            Height = 12,
+            Data = geometry,
+            StrokeThickness = 1.4,
+            Stretch = Stretch.Uniform,
+        };
+        icon.Classes.Add("preview-muted-icon");
+        if (isFilled)
+        {
+            icon.Classes.Add("filled");
+        }
+        return icon;
     }
 
     private async Task ShowAudioAsync(
@@ -630,14 +751,12 @@ public sealed class PreviewWindow : Window, IDisposable
         }
         else
         {
-            artwork = new TextBlock
-            {
-                Text = "?",
-                FontSize = 32,
-                Opacity = 0.4,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            var placeholder = CreateIcon(ArchiveIcons.Document);
+            placeholder.Width = 32;
+            placeholder.Height = 32;
+            placeholder.HorizontalAlignment = HorizontalAlignment.Center;
+            placeholder.VerticalAlignment = VerticalAlignment.Center;
+            artwork = placeholder;
         }
 
         var detail = item.Width > 0
@@ -708,6 +827,7 @@ public sealed class PreviewWindow : Window, IDisposable
     private void ShowMetadata(ArchivePreview preview)
     {
         var metadata = ArchiveMetadataInspector.Inspect(_nodes[_index]);
+        _metadataIcon.Data = ArchiveIcons.ForNode(_nodes[_index]);
         _metadataTypeText.Text = preview.TypeDescription;
         _metadataSizeText.Text = ArchivePreviewBuilder.FormatSize(preview.Size);
         var message = preview.Message == "No rich preview is available for this file type."
@@ -724,6 +844,7 @@ public sealed class PreviewWindow : Window, IDisposable
     {
         ResetAudioPlayback();
         ResetModelPreview();
+        ResetSkyboxPreview();
         ResetWadGallery();
         DisposeCurrentImage();
         _textPreview.Text = string.Empty;
@@ -772,7 +893,9 @@ public sealed class PreviewWindow : Window, IDisposable
 
     private void UpdateAudioPlayPauseButton()
     {
-        _audioPlayPauseButton.Content = _isAudioPlaying ? "Ⅱ" : "▶";
+        _audioPlayPauseButton.Content = CreateIcon(
+            _isAudioPlaying ? ArchiveIcons.Pause : ArchiveIcons.Play,
+            isFilled: true);
         ToolTip.SetTip(
             _audioPlayPauseButton,
             _isAudioPlaying ? "Pause audio" : "Play audio");
@@ -886,6 +1009,7 @@ public sealed class PreviewWindow : Window, IDisposable
     private void Move(int delta)
     {
         _index = (_index + delta + _nodes.Count) % _nodes.Count;
+        _showSkybox = false;
         _ = ShowCurrentPreviewAsync();
     }
 
@@ -1023,6 +1147,7 @@ public sealed class PreviewWindow : Window, IDisposable
         _previewGeneration++;
         ResetAudioPlayback();
         ResetModelPreview();
+        ResetSkyboxPreview();
         ResetWadGallery();
         DisposeCurrentImage();
         _isDisposed = true;
@@ -1039,6 +1164,8 @@ public sealed class PreviewWindow : Window, IDisposable
             return;
         }
 
+        /* A focused text preview keeps the arrows for its own caret, and a skybox has no neighbours. */
+        var canMove = !_showSkybox && !_textPreview.IsKeyboardFocusWithin && _nodes.Count > 1;
         switch (e.Key)
         {
             case Key.Space:
@@ -1046,13 +1173,13 @@ public sealed class PreviewWindow : Window, IDisposable
                 Close();
                 e.Handled = true;
                 break;
-            case Key.Left when _nodes.Count > 1:
-            case Key.Up when _nodes.Count > 1:
+            case Key.Left when canMove:
+            case Key.Up when canMove:
                 Move(-1);
                 e.Handled = true;
                 break;
-            case Key.Right when _nodes.Count > 1:
-            case Key.Down when _nodes.Count > 1:
+            case Key.Right when canMove:
+            case Key.Down when canMove:
                 Move(1);
                 e.Handled = true;
                 break;

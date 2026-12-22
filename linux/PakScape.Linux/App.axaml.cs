@@ -15,10 +15,12 @@ namespace PakScape.Linux;
 
 public partial class App : Application, IDisposable
 {
+    private const double NewWindowCascade = 28;
     private readonly List<WindowSession> _sessions = [];
     private readonly PakScapeSettings _settings = PakScapeSettings.Current;
     private ArchiveService? _archiveService;
     private XdgRecentFilesService? _recentFilesService;
+    private XdgDetailsColumnLayoutService? _columnLayoutService;
     private IClassicDesktopStyleApplicationLifetime? _desktop;
 
     public override void Initialize()
@@ -40,6 +42,7 @@ public partial class App : Application, IDisposable
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
             _archiveService = new ArchiveService(new ArchiveFormatRegistry(handlers));
             _recentFilesService = new XdgRecentFilesService();
+            _columnLayoutService = new XdgDetailsColumnLayoutService();
 
             ApplyAppearance();
             ApplyTextSize();
@@ -90,7 +93,11 @@ public partial class App : Application, IDisposable
         }
     }
 
-    public void OpenArchiveWindow(string? archivePath, string formatId = "pak")
+    /// <summary>
+    /// Opens an archive in its own window. An archive that is already open is brought forward,
+    /// and a requesting window that is still blank is used instead of leaving it behind.
+    /// </summary>
+    public void OpenArchiveWindow(string? archivePath, string formatId = "pak", MainWindow? requester = null)
     {
         if (!string.IsNullOrWhiteSpace(archivePath))
         {
@@ -100,7 +107,15 @@ public partial class App : Application, IDisposable
                 string.Equals(Path.GetFullPath(openPath), fullPath, StringComparison.Ordinal));
             if (existing is not null)
             {
-                existing.Window.Activate();
+                WindowPlacement.BringToFront(existing.Window);
+                return;
+            }
+
+            if (requester is not null &&
+                _sessions.FirstOrDefault(session => ReferenceEquals(session.Window, requester)) is
+                    { ViewModel.IsUntouchedNewArchive: true } blank)
+            {
+                _ = blank.ViewModel.OpenArchiveAsync(archivePath);
                 return;
             }
         }
@@ -119,6 +134,7 @@ public partial class App : Application, IDisposable
             interactionService,
             recentFilesService,
             thumbnailService);
+        var neighbour = _sessions.LastOrDefault(open => open.Window.IsActive) ?? _sessions.LastOrDefault();
         var session = new WindowSession(window, viewModel, transferService, thumbnailService);
         _sessions.Add(session);
         window.Closed += (_, _) =>
@@ -126,7 +142,7 @@ public partial class App : Application, IDisposable
             _sessions.Remove(session);
             session.Dispose();
         };
-        window.Configure(viewModel, transferService, archivePath, formatId);
+        window.Configure(viewModel, transferService, archivePath, formatId, _columnLayoutService);
         var isFirstWindow = _desktop?.MainWindow is null;
         if (isFirstWindow)
         {
@@ -134,6 +150,14 @@ public partial class App : Application, IDisposable
         }
         else
         {
+            if (neighbour is { Window.WindowState: WindowState.Normal })
+            {
+                var offset = (int)Math.Round(NewWindowCascade * neighbour.Window.DesktopScaling);
+                WindowPlacement.Place(
+                    window,
+                    neighbour.Window,
+                    neighbour.Window.Position + new PixelVector(offset, offset));
+            }
             window.Show();
         }
     }

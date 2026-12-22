@@ -157,6 +157,8 @@
 
       <SolidColorBrush x:Key="BrandGreenBrush" Color="#36C549" />
       <x:Double x:Key="AppTextSize">13</x:Double>
+      <!-- Sort arrows are part of the header text. -->
+      <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
       <Thickness x:Key="MenuBarItemPadding">6,5</Thickness>
       <Thickness x:Key="HorizontalMenuFlyoutItemMargin">0</Thickness>
       <x:Double x:Key="SliderTrackThemeHeight">3</x:Double>
@@ -193,7 +195,7 @@
       <Setter Property="Background" Value="{DynamicResource MenuDividerBrush}" />
     </Style>
     <Style Selector="Button.nav-button">
-      <Setter Property="Width" Value="30" />
+      <Setter Property="Width" Value="26" />
       <Setter Property="Height" Value="32" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="Background" Value="Transparent" />
@@ -201,6 +203,16 @@
       <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- Toolbar glyphs brighten on hover instead of drawing button chrome. -->
+    <Style Selector="Button.nav-button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.nav-button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.nav-button:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource TextForegroundBrush}" />
     </Style>
     <Style Selector="Button.nav-button:disabled">
       <Setter Property="Opacity" Value="0.35" />
@@ -234,6 +246,8 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.link-button">
       <Setter Property="Padding" Value="8,3" />
@@ -243,6 +257,27 @@
     </Style>
     <Style Selector="Button.link-button:pointerover">
       <Setter Property="Foreground" Value="{DynamicResource BrandGreenBrush}" />
+    </Style>
+    <Style Selector="Path.item-icon">
+      <Setter Property="Fill" Value="Transparent" />
+      <Setter Property="Stroke" Value="{DynamicResource MutedForegroundBrush}" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="StrokeThickness" Value="1.25" />
+      <Setter Property="Stretch" Value="Uniform" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- The archive name only looks clickable when there is a file on disk to rename. -->
+    <Style Selector="Border.archive-name">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,3" />
+    </Style>
+    <Style Selector="Border.archive-name.renamable">
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.archive-name.renamable:pointerover">
+      <Setter Property="Background" Value="{DynamicResource MenuHoverBrush}" />
     </Style>
     <Style Selector="TextBlock.section-title">
       <Setter Property="FontSize" Value="12" />
@@ -299,6 +334,35 @@
     <Style Selector="ListBox.full-row-list ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource PanelBorderBrush}" />
     </Style>
+    <Style Selector="ListBox.icon-list ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.icon-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.icon-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="DataGridColumnHeader">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource MutedForegroundBrush}" />
+      <Setter Property="FontSize" Value="{DynamicResource AppTextSize}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="12,0,6,0" />
+      <Setter Property="SeparatorBrush" Value="Transparent" />
+      <Setter Property="ToolTip.Tip" Value="Click to sort, drag to move the column" />
+      <Setter Property="ToolTip.ShowDelay" Value="1200" />
+    </Style>
+    <Style Selector="DataGridCell">
+      <Setter Property="FontSize" Value="{DynamicResource AppTextSize}" />
+    </Style>
+    <!-- Whole rows are selected, so the current cell gets no outline of its own. -->
+    <Style Selector="DataGridCell /template/ Rectangle#CurrencyVisual">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="DataGridCell /template/ Grid#FocusVisual">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
     <Style Selector="DataGridRow" x:CompileBindings="False">
       <Setter Property="ToolTip.Tip" Value="{Binding Node.FullPath}" />
     </Style>
@@ -323,8 +387,15 @@
       <Setter Property="Background" Value="{DynamicResource MenuHoverBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource PanelBorderBrush}" />
     </Style>
+    <Style Selector="Border.preview-backdrop">
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="{DynamicResource WindowBackgroundBrush}" />
+    </Style>
     <Style Selector="Path.preview-muted-icon">
       <Setter Property="Stroke" Value="{DynamicResource MutedForegroundBrush}" />
+    </Style>
+    <Style Selector="Path.preview-muted-icon.filled">
+      <Setter Property="Fill" Value="{DynamicResource MutedForegroundBrush}" />
     </Style>
     <Style Selector="Slider.audio-progress">
       <Setter Property="Height" Value="20" />

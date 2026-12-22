@@ -10,8 +10,8 @@
         Icon="/Assets/pakscape.png"
         Width="1220"
         Height="760"
-        MinWidth="860"
-        MinHeight="540"
+        MinWidth="960"
+        MinHeight="600"
         WindowStartupLocation="CenterScreen"
         DragDrop.AllowDrop="True"
         DragDrop.DragEnter="OnDragOver"
@@ -62,7 +62,6 @@
       <Button Grid.Column="2"
               Classes="nav-button"
               Command="{Binding BackCommand}"
-              IsEnabled="{Binding CanGoBack}"
               ToolTip.Tip="Back (Alt+Left)"
               AutomationProperties.Name="Go back">
         <Path Width="7"
@@ -76,7 +75,6 @@
       <Button Grid.Column="3"
               Classes="nav-button"
               Command="{Binding ForwardCommand}"
-              IsEnabled="{Binding CanGoForward}"
               ToolTip.Tip="Forward (Alt+Right)"
               AutomationProperties.Name="Go forward">
         <Path Width="7"
@@ -98,35 +96,34 @@
           <Separator />
           <MenuItem Header="_Save" Command="{Binding SaveCommand}" InputGesture="Ctrl+S" />
           <MenuItem Header="Save _As…" Command="{Binding SaveAsCommand}" InputGesture="Ctrl+Shift+S" />
+          <MenuItem Header="Open PAK Fol_der" Command="{Binding OpenPakFolderCommand}" />
           <Separator />
           <MenuItem Header="_Add Files…" Command="{Binding AddFilesCommand}" />
           <MenuItem Header="Add _Folder…" Command="{Binding AddFolderCommand}" />
           <MenuItem Header="_Export Selected…" Command="{Binding ExportCommand}" />
           <Separator />
-          <MenuItem Header="Open PAK _Folder" Command="{Binding OpenPakFolderCommand}" />
-          <Separator />
           <MenuItem Header="Settin_gs…" Command="{Binding SettingsCommand}" InputGesture="Ctrl+," />
           <Separator />
           <MenuItem Header="_Close Window" Command="{Binding ExitCommand}" InputGesture="Ctrl+W" />
         </MenuItem>
-        <MenuItem Header="_Edit">
+        <MenuItem Header="_Edit" SubmenuOpened="OnEditMenuOpened">
           <MenuItem Header="_Undo" Command="{Binding UndoCommand}" InputGesture="Ctrl+Z" />
           <MenuItem Header="_Redo" Command="{Binding RedoCommand}" InputGesture="Ctrl+Y" />
           <Separator />
-          <MenuItem Header="Cu_t" InputGesture="Ctrl+X" Click="OnCutClick" />
-          <MenuItem Header="_Copy" InputGesture="Ctrl+C" Click="OnCopyClick" />
-          <MenuItem Header="_Paste" InputGesture="Ctrl+V" Click="OnPasteClick" />
+          <MenuItem x:Name="EditCutMenuItem" Header="Cu_t" InputGesture="Ctrl+X" Click="OnCutClick" />
+          <MenuItem x:Name="EditCopyMenuItem" Header="_Copy" InputGesture="Ctrl+C" Click="OnCopyClick" />
+          <MenuItem x:Name="EditPasteMenuItem" Header="_Paste" InputGesture="Ctrl+V" Click="OnPasteClick" />
           <MenuItem Header="Select _All" InputGesture="Ctrl+A" Click="OnSelectAllClick" />
           <Separator />
-          <MenuItem Header="New _Folder…" Command="{Binding NewFolderCommand}" />
+          <MenuItem Header="New _Folder" Command="{Binding NewFolderCommand}" />
           <Separator />
-          <MenuItem Header="_Rename…" Command="{Binding RenameCommand}" InputGesture="F2" />
+          <MenuItem Header="_Rename" Command="{Binding RenameCommand}" InputGesture="F2" />
           <MenuItem Header="_Delete" Command="{Binding DeleteCommand}" InputGesture="Delete" />
           <MenuItem Header="Get _Info" Command="{Binding GetInfoCommand}" InputGesture="Alt+Enter" />
         </MenuItem>
         <MenuItem Header="_Go">
-          <MenuItem Header="_Back" Command="{Binding BackCommand}" IsEnabled="{Binding CanGoBack}" InputGesture="Alt+Left" />
-          <MenuItem Header="_Forward" Command="{Binding ForwardCommand}" IsEnabled="{Binding CanGoForward}" InputGesture="Alt+Right" />
+          <MenuItem Header="_Back" Command="{Binding BackCommand}" InputGesture="Alt+Left" />
+          <MenuItem Header="_Forward" Command="{Binding ForwardCommand}" InputGesture="Alt+Right" />
           <Separator />
           <MenuItem Header="_Up One Level" Command="{Binding UpCommand}" InputGesture="Back" />
           <MenuItem Header="_Open Selection" Command="{Binding OpenSelectedCommand}" InputGesture="Enter" />
@@ -136,13 +133,25 @@
                     Header="_Hide Sidebar"
                     Click="OnFolderPaneToggleClick" />
           <Separator />
-          <MenuItem Header="_Large Icons" Command="{Binding ShowLargeIconsCommand}" />
-          <MenuItem Header="_Small Icons" Command="{Binding ShowSmallIconsCommand}" />
-          <MenuItem Header="_List" Command="{Binding ShowListCommand}" />
-          <MenuItem Header="_Details" Command="{Binding ShowDetailsCommand}" />
+          <MenuItem Header="_Large Icons"
+                    ToggleType="Radio"
+                    IsChecked="{Binding IsLargeIconsView, Mode=OneWay}"
+                    Command="{Binding ShowLargeIconsCommand}" />
+          <MenuItem Header="_Small Icons"
+                    ToggleType="Radio"
+                    IsChecked="{Binding IsSmallIconsView, Mode=OneWay}"
+                    Command="{Binding ShowSmallIconsCommand}" />
+          <MenuItem Header="_List"
+                    ToggleType="Radio"
+                    IsChecked="{Binding IsListView, Mode=OneWay}"
+                    Command="{Binding ShowListCommand}" />
+          <MenuItem Header="_Details"
+                    ToggleType="Radio"
+                    IsChecked="{Binding IsDetailsView, Mode=OneWay}"
+                    Command="{Binding ShowDetailsCommand}" />
           <Separator />
-          <MenuItem Header="Zoom _In" Command="{Binding ZoomInIconsCommand}" />
-          <MenuItem Header="Zoom _Out" Command="{Binding ZoomOutIconsCommand}" />
+          <MenuItem Header="Zoom _In" Command="{Binding ZoomInIconsCommand}" InputGesture="Ctrl+OemPlus" />
+          <MenuItem Header="Zoom _Out" Command="{Binding ZoomOutIconsCommand}" InputGesture="Ctrl+OemMinus" />
           <Separator />
           <MenuItem Header="_Quick Preview" InputGesture="Space" Click="OnQuickPreviewClick" />
           <Separator />
@@ -171,7 +180,7 @@
                   AutomationProperties.Name="Archive folders">
           <TreeView.Styles>
             <Style Selector="TreeViewItem" x:CompileBindings="False">
-              <Setter Property="IsExpanded" Value="{Binding IsExpanded}" />
+              <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
             </Style>
           </TreeView.Styles>
           <TreeView.ItemTemplate>
@@ -186,6 +195,7 @@
                       StrokeJoin="Round"
                       StrokeThickness="1.25"
                       Stretch="Uniform"
+                      HorizontalAlignment="Left"
                       VerticalAlignment="Center" />
                 <TextBlock Grid.Column="1"
                            Text="{Binding DisplayName}"
@@ -213,15 +223,34 @@
         <DockPanel>
           <Border DockPanel.Dock="Top" Margin="0,0,0,10" Padding="0,2">
             <Grid ColumnDefinitions="*,Auto" RowDefinitions="32,Auto">
-              <TextBlock Grid.Column="0"
-                         Grid.Row="0"
-                         Margin="0,0,16,0"
-                         VerticalAlignment="Center"
+              <Grid Grid.Column="0"
+                    Grid.Row="0"
+                    Margin="0,0,16,0"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Center">
+                <Border x:Name="ArchiveNameButton"
+                        Classes="archive-name"
+                        Classes.renamable="{Binding CanRenameArchive}"
+                        IsVisible="{Binding !IsRenamingArchive}"
+                        PointerReleased="OnArchiveNamePointerReleased"
+                        ToolTip.Tip="{Binding ArchiveNameToolTip}">
+                  <TextBlock FontSize="14"
+                             FontWeight="SemiBold"
+                             Text="{Binding ArchiveDisplayName}"
+                             TextTrimming="CharacterEllipsis" />
+                </Border>
+                <TextBox x:Name="ArchiveNameEditor"
+                         MinWidth="180"
+                         Padding="5,2"
+                         VerticalContentAlignment="Center"
                          FontSize="14"
                          FontWeight="SemiBold"
-                         Text="{Binding ArchiveDisplayName}"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding CurrentFolderPath}" />
+                         IsVisible="{Binding IsRenamingArchive}"
+                         Text="{Binding ArchiveEditName, Mode=TwoWay}"
+                         KeyDown="OnArchiveNameEditorKeyDown"
+                         LostFocus="OnArchiveNameEditorLostFocus"
+                         AutomationProperties.Name="Archive name" />
+              </Grid>
 
               <Border Grid.Column="1"
                       Grid.Row="0"
@@ -237,6 +266,7 @@
                            VerticalContentAlignment="Center"
                            Background="Transparent"
                            BorderThickness="0"
+                           ClearSelectionOnLostFocus="False"
                            Text="{Binding SearchText, Mode=TwoWay}"
                            PlaceholderText="{Binding SearchPlaceholder}"
                            ToolTip.Tip="{Binding SearchPlaceholder}"
@@ -265,9 +295,14 @@
                           VerticalAlignment="Center"
                           IsVisible="{Binding IsSearchActive}"
                           Click="OnClearSearchClick"
-                          Content="×"
                           ToolTip.Tip="Clear search"
-                          AutomationProperties.Name="Clear search" />
+                          AutomationProperties.Name="Clear search">
+                    <Path Width="8"
+                          Height="8"
+                          Data="M 0,0 L 8,8 M 8,0 L 0,8"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.25" />
+                  </Button>
                 </Grid>
               </Border>
 
@@ -313,20 +348,11 @@
                       <Grid Width="{Binding $parent[Window].DataContext.LargeIconPreviewWidth}"
                             Height="{Binding $parent[Window].DataContext.LargeIconPreviewHeight}"
                             HorizontalAlignment="Center">
-                        <TextBlock IsVisible="{Binding IsFile}"
-                                   Text="{Binding Icon}"
-                                   FontSize="{Binding $parent[Window].DataContext.LargeIconFontSize}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                        <Path IsVisible="{Binding IsFolder}"
-                              Width="48"
-                              Height="36"
-                              Data="M 1,4 L 1,14 L 19,14 L 19,5 L 9,5 L 7,2 L 1,2 Z"
-                              Fill="Transparent"
-                              Stroke="{DynamicResource MutedForegroundBrush}"
-                              StrokeJoin="Round"
-                              StrokeThickness="1.25"
-                              Stretch="Uniform" />
+                        <Path Classes="item-icon"
+                              IsVisible="{Binding !HasThumbnail}"
+                              Width="{Binding $parent[Window].DataContext.LargeIconGlyphWidth}"
+                              Height="{Binding $parent[Window].DataContext.LargeIconGlyphHeight}"
+                              Data="{Binding Icon}" />
                         <Image Source="{Binding Thumbnail}"
                                MaxWidth="{Binding $parent[Window].DataContext.LargeIconPreviewWidth}"
                                MaxHeight="{Binding $parent[Window].DataContext.LargeIconPreviewHeight}"
@@ -339,8 +365,9 @@
                                TextAlignment="Center"
                                KeyDown="OnInlineRenameKeyDown"
                                LostFocus="OnInlineRenameLostFocus" />
-                      <TextBlock Text="{Binding TypeText}"
+                      <TextBlock Text="{Binding SecondaryText}"
                                  HorizontalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis"
                                  FontSize="11"
                                  Foreground="{DynamicResource MutedForegroundBrush}" />
                     </StackPanel>
@@ -375,19 +402,11 @@
                           ToolTip.Tip="{Binding Node.FullPath}">
                     <Grid ColumnDefinitions="34,170">
                       <Grid Grid.Column="0" Width="30" Height="30">
-                        <TextBlock IsVisible="{Binding IsFile}"
-                                   Text="{Binding Icon}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                        <Path IsVisible="{Binding IsFolder}"
+                        <Path Classes="item-icon"
+                              IsVisible="{Binding !HasThumbnail}"
                               Width="20"
-                              Height="16"
-                              Data="M 1,4 L 1,14 L 19,14 L 19,5 L 9,5 L 7,2 L 1,2 Z"
-                              Fill="Transparent"
-                              Stroke="{DynamicResource MutedForegroundBrush}"
-                              StrokeJoin="Round"
-                              StrokeThickness="1.25"
-                              Stretch="Uniform" />
+                              Height="20"
+                              Data="{Binding Icon}" />
                         <Image Source="{Binding Thumbnail}" MaxWidth="30" MaxHeight="30" Stretch="Uniform" />
                       </Grid>
                       <StackPanel Grid.Column="1" Margin="8,0,0,0">
@@ -397,7 +416,8 @@
                                  Text="{Binding EditName, Mode=TwoWay}"
                                  KeyDown="OnInlineRenameKeyDown"
                                  LostFocus="OnInlineRenameLostFocus" />
-                        <TextBlock Text="{Binding TypeText}"
+                        <TextBlock Text="{Binding SecondaryText}"
+                                   TextTrimming="CharacterEllipsis"
                                    FontSize="11"
                                    Foreground="{DynamicResource MutedForegroundBrush}" />
                       </StackPanel>
@@ -425,19 +445,11 @@
                 <DataTemplate x:DataType="models:ArchiveItemViewModel">
                   <Grid ColumnDefinitions="30,*,160" ToolTip.Tip="{Binding Node.FullPath}">
                     <Grid Grid.Column="0" Width="20" Height="20">
-                      <TextBlock IsVisible="{Binding IsFile}"
-                                 Text="{Binding Icon}"
-                                 HorizontalAlignment="Center"
-                                 VerticalAlignment="Center" />
-                      <Path IsVisible="{Binding IsFolder}"
+                      <Path Classes="item-icon"
+                            IsVisible="{Binding !HasThumbnail}"
                             Width="16"
-                            Height="13"
-                            Data="M 1,4 L 1,14 L 19,14 L 19,5 L 9,5 L 7,2 L 1,2 Z"
-                            Fill="Transparent"
-                            Stroke="{DynamicResource MutedForegroundBrush}"
-                            StrokeJoin="Round"
-                            StrokeThickness="1.25"
-                            Stretch="Uniform" />
+                            Height="16"
+                            Data="{Binding Icon}" />
                       <Image Source="{Binding Thumbnail}" Width="20" Height="20" Stretch="Uniform" />
                     </Grid>
                     <TextBlock Grid.Column="1" Tag="NameText" IsVisible="{Binding !IsRenaming}" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -448,7 +460,8 @@
                              KeyDown="OnInlineRenameKeyDown"
                              LostFocus="OnInlineRenameLostFocus" />
                     <TextBlock Grid.Column="2"
-                               Text="{Binding TypeText}"
+                               Text="{Binding SecondaryText}"
+                               TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource MutedForegroundBrush}" />
                   </Grid>
@@ -467,43 +480,34 @@
                       GridLinesVisibility="None"
                       IsReadOnly="True"
                       SelectionMode="Extended"
+                      Sorting="OnDetailsSorting"
+                      ColumnReordered="OnDetailsColumnReordered"
                       DoubleTapped="OnItemDoubleTapped"
                       SelectionChanged="OnSelectionChanged"
                       AutomationProperties.Name="Archive contents">
               <DataGrid.Columns>
-                <DataGridTemplateColumn Header="" Width="42" CanUserSort="False">
+                <!-- Tag names the ArchiveSortColumn, which also identifies the column in the saved layout. -->
+                <DataGridTemplateColumn Tag="Name" Header="Name" SortMemberPath="Name" CanUserSort="True" Width="3*" MinWidth="160">
                   <DataGridTemplateColumn.CellTemplate>
                     <DataTemplate x:DataType="models:ArchiveItemViewModel">
-                      <Grid Width="24" Height="24" HorizontalAlignment="Center" ToolTip.Tip="{Binding Node.FullPath}">
-                        <TextBlock IsVisible="{Binding IsFile}"
-                                   Text="{Binding Icon}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                        <Path IsVisible="{Binding IsFolder}"
-                              Width="16"
-                              Height="13"
-                              Data="M 1,4 L 1,14 L 19,14 L 19,5 L 9,5 L 7,2 L 1,2 Z"
-                              Fill="Transparent"
-                              Stroke="{DynamicResource MutedForegroundBrush}"
-                              StrokeJoin="Round"
-                              StrokeThickness="1.25"
-                              Stretch="Uniform" />
-                        <Image Source="{Binding Thumbnail}" Width="24" Height="24" Stretch="Uniform" />
-                      </Grid>
-                    </DataTemplate>
-                  </DataGridTemplateColumn.CellTemplate>
-                </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Name" SortMemberPath="Name" Width="3*" MinWidth="180">
-                  <DataGridTemplateColumn.CellTemplate>
-                    <DataTemplate x:DataType="models:ArchiveItemViewModel">
-                      <Grid>
-                        <TextBlock Tag="NameText"
-                                 IsVisible="{Binding !IsRenaming}"
-                                 Text="{Binding Name}"
-                                 VerticalAlignment="Center"
-                                 TextTrimming="CharacterEllipsis"
-                                 ToolTip.Tip="{Binding Node.FullPath}" />
-                        <TextBox Classes="inline-rename"
+                      <Grid ColumnDefinitions="Auto,*" Margin="12,0,6,0">
+                        <Grid Grid.Column="0" Width="20" Height="20" Margin="0,0,8,0">
+                          <Path Classes="item-icon"
+                                IsVisible="{Binding !HasThumbnail}"
+                                Width="16"
+                                Height="16"
+                                Data="{Binding Icon}" />
+                          <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                        </Grid>
+                        <TextBlock Grid.Column="1"
+                                   Tag="NameText"
+                                   IsVisible="{Binding !IsRenaming}"
+                                   Text="{Binding PrimaryText}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Node.FullPath}" />
+                        <TextBox Grid.Column="1"
+                                 Classes="inline-rename"
                                  IsVisible="{Binding IsRenaming}"
                                  Text="{Binding EditName, Mode=TwoWay}"
                                  KeyDown="OnInlineRenameKeyDown"
@@ -512,12 +516,76 @@
                     </DataTemplate>
                   </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Type" Binding="{Binding TypeText}" SortMemberPath="TypeText" Width="180" />
-                <DataGridTextColumn Header="Details" Binding="{Binding DetailsText}" SortMemberPath="DetailsText" Width="2*" MinWidth="220" />
-                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" SortMemberPath="SizeBytes" Width="110" />
-                <DataGridTextColumn Header="Modified" Binding="{Binding ModifiedText}" SortMemberPath="ModifiedSortValue" Width="160" />
+                <DataGridTemplateColumn Tag="Type" Header="Type" SortMemberPath="TypeText" CanUserSort="True" Width="1.3*" MinWidth="70">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="models:ArchiveItemViewModel">
+                      <TextBlock Text="{Binding TypeText}"
+                                 Margin="12,0,6,0"
+                                 VerticalAlignment="Center"
+                                 Foreground="{DynamicResource MutedForegroundBrush}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Tag="Details" Header="Details" SortMemberPath="DetailsText" CanUserSort="True" Width="2*" MinWidth="110">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="models:ArchiveItemViewModel">
+                      <TextBlock Text="{Binding DetailsText}"
+                                 Margin="12,0,6,0"
+                                 VerticalAlignment="Center"
+                                 Foreground="{DynamicResource MutedForegroundBrush}"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Tag="Size" Header="Size" SortMemberPath="SizeBytes" CanUserSort="True" Width="1*" MinWidth="60">
+                  <DataGridTemplateColumn.HeaderTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding}" HorizontalAlignment="Right" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.HeaderTemplate>
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="models:ArchiveItemViewModel">
+                      <TextBlock Text="{Binding SizeText}"
+                                 Margin="12,0,6,0"
+                                 VerticalAlignment="Center"
+                                 HorizontalAlignment="Right"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTemplateColumn Tag="Modified" Header="Modified" SortMemberPath="ModifiedSortValue" CanUserSort="True" Width="1.5*" MinWidth="80">
+                  <DataGridTemplateColumn.HeaderTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding}" HorizontalAlignment="Right" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.HeaderTemplate>
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate x:DataType="models:ArchiveItemViewModel">
+                      <TextBlock Text="{Binding ModifiedText}"
+                                 Margin="12,0,6,0"
+                                 VerticalAlignment="Center"
+                                 HorizontalAlignment="Right"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
               </DataGrid.Columns>
             </DataGrid>
+
+            <StackPanel IsVisible="{Binding HasNoSearchResults}"
+                        IsHitTestVisible="False"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="6">
+              <TextBlock Text="No Results"
+                         HorizontalAlignment="Center"
+                         FontSize="18"
+                         FontWeight="SemiBold" />
+              <TextBlock Text="Try a partial name, path, or extension."
+                         HorizontalAlignment="Center"
+                         Foreground="{DynamicResource MutedForegroundBrush}" />
+            </StackPanel>
           </Grid>
         </DockPanel>
       </Border>

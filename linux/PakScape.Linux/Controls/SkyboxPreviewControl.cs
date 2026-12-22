@@ -43,6 +43,12 @@ internal sealed class SkyboxPreviewControl : Image, IDisposable
         PointerWheelChanged += OnPointerWheelChanged;
     }
 
+    /// <summary>
+    /// Fills the space on offer. An image without a source otherwise arranges to nothing,
+    /// and this one has no source until it knows what size to render.
+    /// </summary>
+    protected override Size ArrangeOverride(Size finalSize) => finalSize;
+
     public void ResetView()
     {
         _yaw = 0;

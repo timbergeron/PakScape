@@ -19,19 +19,25 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
         SettingsWindowService.Show(ownerProvider());
     }
 
-    private static readonly FilePickerFileType PakArchiveType = new("Quake PAK archive")
+    private static readonly FilePickerFileType AllArchivesType = new("Quake archives")
+    {
+        Patterns = ["*.pak", "*.pk3", "*.kpf"],
+        MimeTypes = ["application/x-quake-pak", "application/x-quake-pk3", "application/x-quake-kpf"],
+    };
+
+    private static readonly FilePickerFileType PakArchiveType = new("PAK archives")
     {
         Patterns = ["*.pak"],
         MimeTypes = ["application/x-quake-pak"],
     };
 
-    private static readonly FilePickerFileType Pk3ArchiveType = new("Quake PK3 archive")
+    private static readonly FilePickerFileType Pk3ArchiveType = new("PK3 archives")
     {
         Patterns = ["*.pk3"],
         MimeTypes = ["application/x-quake-pk3"],
     };
 
-    private static readonly FilePickerFileType KpfArchiveType = new("Quake KPF archive")
+    private static readonly FilePickerFileType KpfArchiveType = new("KPF archives")
     {
         Patterns = ["*.kpf"],
         MimeTypes = ["application/x-quake-kpf"],
@@ -42,7 +48,7 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
         var message = $"An item named '{name}' already exists in this archive folder. " +
             (isFolder ? "Replace removes the existing folder and all its contents. " : "Replace overwrites the existing item. ") +
             "Keep Both adds a renamed copy. Skip leaves this item unchanged. Cancel stops the remaining import.";
-        var dialog = new MessageDialogWindow("File conflict", message, MessageDialogButtons.ImportConflict);
+        var dialog = new MessageDialogWindow("Replace or Skip Items", message, MessageDialogButtons.ImportConflict);
         var result = await dialog.ShowDialog<MessageDialogResult>(Owner);
         return result switch
         {
@@ -57,17 +63,29 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
     {
         var files = await Owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open Quake archive",
+            Title = "Open Archive",
             AllowMultiple = false,
-            FileTypeFilter = [PakArchiveType, Pk3ArchiveType, KpfArchiveType],
+            FileTypeFilter =
+            [
+                AllArchivesType,
+                PakArchiveType,
+                Pk3ArchiveType,
+                KpfArchiveType,
+                FilePickerFileTypes.All,
+            ],
         });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     public async Task<string?> PickArchiveSavePathAsync(
         string suggestedFileName,
-        string formatId)
+        string formatId,
+        string? existingPath = null)
     {
+        var directory = Path.GetDirectoryName(existingPath);
+        var startLocation = string.IsNullOrEmpty(directory)
+            ? null
+            : await Owner.StorageProvider.TryGetFolderFromPathAsync(directory);
         var selectedType = formatId.ToLowerInvariant() switch
         {
             "pk3" => Pk3ArchiveType,
@@ -76,7 +94,8 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
         };
         var file = await Owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save Quake archive",
+            Title = "Save Archive",
+            SuggestedStartLocation = startLocation,
             SuggestedFileName = suggestedFileName,
             DefaultExtension = formatId.ToLowerInvariant(),
             FileTypeChoices = [PakArchiveType, Pk3ArchiveType, KpfArchiveType],
@@ -90,7 +109,7 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
     {
         var files = await Owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Add files to archive",
+            Title = "Add Files to Archive",
             AllowMultiple = true,
             FileTypeFilter = [FilePickerFileTypes.All],
         });
@@ -105,7 +124,7 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
     {
         var folders = await Owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Add folder to archive",
+            Title = "Add Folder to Archive",
             AllowMultiple = false,
         });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
@@ -115,7 +134,7 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
     {
         var folders = await Owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Export archive items",
+            Title = "Choose Export Folder",
             AllowMultiple = false,
         });
         return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
@@ -150,15 +169,6 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
         return file?.TryGetLocalPath();
     }
 
-    public Task<string?> PromptAsync(
-        string title,
-        string message,
-        string initialValue)
-    {
-        var dialog = new TextInputDialogWindow(title, message, initialValue);
-        return dialog.ShowDialog<string?>(Owner);
-    }
-
     public async Task ShowInfoAsync(string title, string message)
     {
         var dialog = new MessageDialogWindow(title, message, MessageDialogButtons.Ok);
@@ -187,7 +197,7 @@ public sealed class AvaloniaUserInteractionService(Func<Window?> ownerProvider)
     public async Task<SaveChangesDecision> ConfirmSaveChangesAsync(string displayName)
     {
         var dialog = new MessageDialogWindow(
-            "Save changes?",
+            "Unsaved Changes",
             $"Save changes to '{displayName}' before continuing?",
             MessageDialogButtons.SaveDiscardCancel);
         var result = await dialog.ShowDialog<MessageDialogResult>(Owner);

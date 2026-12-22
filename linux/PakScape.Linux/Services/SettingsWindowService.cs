@@ -12,6 +12,10 @@ public static class SettingsWindowService
     {
         if (_window is { } existing)
         {
+            if (existing.WindowState == WindowState.Minimized)
+            {
+                existing.WindowState = WindowState.Normal;
+            }
             existing.Activate();
             return;
         }

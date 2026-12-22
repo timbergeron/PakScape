@@ -52,7 +52,7 @@ public sealed class MessageDialogWindow : Window
         switch (buttons)
         {
             case MessageDialogButtons.Ok:
-                buttonPanel.Children.Add(CreateButton("OK", MessageDialogResult.Ok, isDefault: true));
+                buttonPanel.Children.Add(CreateButton("OK", MessageDialogResult.Ok, isDefault: true, isCancel: true));
                 break;
             case MessageDialogButtons.ConfirmCancel:
                 buttonPanel.Children.Add(CreateButton("Cancel", MessageDialogResult.Cancel, isCancel: true));
@@ -60,7 +60,7 @@ public sealed class MessageDialogWindow : Window
                 break;
             case MessageDialogButtons.SaveDiscardCancel:
                 buttonPanel.Children.Add(CreateButton("Cancel", MessageDialogResult.Cancel, isCancel: true));
-                buttonPanel.Children.Add(CreateButton("Discard", MessageDialogResult.Discard));
+                buttonPanel.Children.Add(CreateButton("Don't Save", MessageDialogResult.Discard));
                 buttonPanel.Children.Add(CreateButton("Save", MessageDialogResult.Save, isDefault: true));
                 break;
             case MessageDialogButtons.ImportConflict:

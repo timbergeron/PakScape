@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -46,6 +47,10 @@ public partial class MainWindowViewModel : ObservableObject
     private ArchiveViewMode _activeViewMode = PakScapeSettings.Current.DefaultView;
     private ArchiveNode? _contextTarget;
     private int _iconZoomLevel = 1;
+    private ArchiveSortColumn _sortColumn;
+    private bool _sortDescending;
+    private bool _isRenamingArchive;
+    private string _archiveEditName = string.Empty;
     private int _nextRevision;
     private int _currentRevision;
     private int _savedRevision;
@@ -62,6 +67,13 @@ public partial class MainWindowViewModel : ObservableObject
         _interactionService = interactionService;
         _recentFilesService = recentFilesService;
         _thumbnailService = thumbnailService;
+        _sortColumn = _settings.DefaultSort switch
+        {
+            DefaultSortPreference.Type => ArchiveSortColumn.Type,
+            DefaultSortPreference.Size => ArchiveSortColumn.Size,
+            _ => ArchiveSortColumn.Name,
+        };
+        _sortDescending = !_settings.DefaultSortAscending;
     }
 
     public event EventHandler? CloseRequested;
@@ -71,6 +83,9 @@ public partial class MainWindowViewModel : ObservableObject
     public event Action<ArchiveNode>? QuickPreviewRequested;
 
     public event EventHandler? RenameRequested;
+
+    /// <summary>Raised when archive items may have been added, replaced, or removed.</summary>
+    public event EventHandler? ArchiveTreeChanged;
 
     public event Action<string>? NewWindowRequested;
 
@@ -89,11 +104,8 @@ public partial class MainWindowViewModel : ObservableObject
         {
             if (SetProperty(ref _document, value))
             {
-                OnPropertyChanged(nameof(WindowTitle));
-                OnPropertyChanged(nameof(ArchiveDisplayName));
-                OnPropertyChanged(nameof(SearchPlaceholder));
                 OnPropertyChanged(nameof(CurrentFolderPath));
-                OpenPakFolderCommand.NotifyCanExecuteChanged();
+                NotifyArchiveNameChanged();
             }
         }
     }
@@ -135,13 +147,57 @@ public partial class MainWindowViewModel : ObservableObject
 
     public string ArchiveDisplayName => Document?.DisplayName ?? "PakScape";
 
-    public string SearchPlaceholder => $"Search all paths in {ArchiveDisplayName}";
+    /// <summary>Renaming the header renames the archive on disk, so it needs a saved file.</summary>
+    public bool CanRenameArchive =>
+        !IsBusy &&
+        Document?.FilePath is { Length: > 0 } path &&
+        File.Exists(path);
+
+    public string ArchiveNameToolTip =>
+        CanRenameArchive ? "Click to rename this archive" : ArchiveDisplayName;
+
+    public bool IsRenamingArchive
+    {
+        get => _isRenamingArchive;
+        private set
+        {
+            if (SetProperty(ref _isRenamingArchive, value))
+            {
+                NotifyCommandStatesChanged();
+            }
+        }
+    }
+
+    public string ArchiveEditName
+    {
+        get => _archiveEditName;
+        set => SetProperty(ref _archiveEditName, value);
+    }
+
+    public ArchiveSortColumn SortColumn => _sortColumn;
+
+    public bool IsSortDescending => _sortDescending;
+
+    /// <summary>
+    /// Whether this window still holds the empty archive it started with, so opening a file
+    /// can take it over instead of leaving a blank window behind.
+    /// </summary>
+    public bool IsUntouchedNewArchive =>
+        !IsBusy &&
+        Document is { IsDirty: false, FilePath: null } document &&
+        !document.Root.Children.Any() &&
+        _undoHistory.Count == 0 &&
+        _redoHistory.Count == 0;
+
+    public string SearchPlaceholder => $"Search {ArchiveDisplayName}";
 
     public bool IsSearchActive => !string.IsNullOrWhiteSpace(SearchText);
 
     public string SearchResultText => CurrentItems.Count == 1
         ? "1 result"
         : $"{CurrentItems.Count:N0} results";
+
+    public bool HasNoSearchResults => IsSearchActive && CurrentItems.Count == 0;
 
     public string StatusText
     {
@@ -162,14 +218,16 @@ public partial class MainWindowViewModel : ObservableObject
         {
             if (SetProperty(ref _isBusy, value))
             {
+                OnPropertyChanged(nameof(CanRenameArchive));
+                OnPropertyChanged(nameof(ArchiveNameToolTip));
                 NotifyNavigationStateChanged();
             }
         }
     }
 
-    public bool CanGoBack => _backHistory.Count > 0 && !IsBusy;
+    public bool CanGoBack => !IsBusy && _backHistory.Any(IsReachableHistoryFolder);
 
-    public bool CanGoForward => _forwardHistory.Count > 0 && !IsBusy;
+    public bool CanGoForward => !IsBusy && _forwardHistory.Any(IsReachableHistoryFolder);
 
     public ArchiveViewMode ActiveViewMode
     {
@@ -202,7 +260,9 @@ public partial class MainWindowViewModel : ObservableObject
 
     public double LargeIconPreviewHeight => _iconZoomLevel switch { 0 => 54, 2 => 96, _ => 72 };
 
-    public double LargeIconFontSize => _iconZoomLevel switch { 0 => 32, 2 => 54, _ => 42 };
+    public double LargeIconGlyphWidth => _iconZoomLevel switch { 0 => 40, 2 => 64, _ => 48 };
+
+    public double LargeIconGlyphHeight => _iconZoomLevel switch { 0 => 34, 2 => 54, _ => 42 };
 
     public string WindowTitle
     {
@@ -213,8 +273,8 @@ public partial class MainWindowViewModel : ObservableObject
                 return "PakScape";
             }
 
-            var dirtyMarker = Document.IsDirty ? " •" : string.Empty;
-            return $"{Document.DisplayName}{dirtyMarker} — PakScape";
+            var dirtyMarker = Document.IsDirty ? "*" : string.Empty;
+            return $"{Document.DisplayName}{dirtyMarker} - PakScape";
         }
     }
 
@@ -268,20 +328,17 @@ public partial class MainWindowViewModel : ObservableObject
             1 => $"1 selected: {_selectedItems[0].Name}",
             _ => $"{_selectedItems.Count} selected",
         };
-        SaveImageAsCommand.NotifyCanExecuteChanged();
-        SaveModelSkinAsCommand.NotifyCanExecuteChanged();
-        SaveBspTexturesAsCommand.NotifyCanExecuteChanged();
-        SaveWadTexturesAsCommand.NotifyCanExecuteChanged();
-        PlayDemoInBrowserCommand.NotifyCanExecuteChanged();
-        UndoCommand.NotifyCanExecuteChanged();
-        RedoCommand.NotifyCanExecuteChanged();
-        GetInfoCommand.NotifyCanExecuteChanged();
+        NotifyCommandStatesChanged();
         OnPropertyChanged(nameof(HasModelSkinSaveOptions));
         OnPropertyChanged(nameof(HasImageSaveOptions));
         OnPropertyChanged(nameof(HasBspTextureSaveOptions));
         OnPropertyChanged(nameof(HasWadTextureSaveOptions));
         OnPropertyChanged(nameof(HasSkyboxPreview));
     }
+
+    public bool CanCopySelection => _selectedItems.Count > 0 && !IsBusy;
+
+    public bool CanPasteIntoCurrentFolder => CanModifyCurrentFolder();
 
     public IReadOnlyList<ArchiveNode> SelectedNodes =>
         _selectedItems.Select(item => item.Node).ToList();
@@ -366,7 +423,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Move failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Move Failed", exception.Message);
             return false;
         }
     }
@@ -490,7 +547,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Paste failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Paste Failed", exception.Message);
             return false;
         }
     }
@@ -538,17 +595,19 @@ public partial class MainWindowViewModel : ObservableObject
             catch (Exception exception)
             {
                 StatusText = "Could not open the selected file.";
-                await _interactionService.ShowErrorAsync("Open failed", exception.Message);
+                await _interactionService.ShowErrorAsync("Open File Failed", exception.Message);
             }
         }
     }
+
+    public Task OpenArchiveAsync(string path) => OpenPathAsync(path, confirmReplacement: false);
 
     public async Task<bool> CanCloseAsync()
     {
         if (IsBusy)
         {
             await _interactionService.ShowInfoAsync(
-                "Operation in progress",
+                "Operation in Progress",
                 "Wait for the current archive operation to finish before closing PakScape.");
             return false;
         }
@@ -591,7 +650,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (!File.Exists(path))
         {
             await _interactionService.ShowErrorAsync(
-                "File not found",
+                "File Not Found",
                 $"The recent archive no longer exists:\n{path}");
             return;
         }
@@ -599,7 +658,7 @@ public partial class MainWindowViewModel : ObservableObject
         OpenWindowRequested?.Invoke(path);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAsync()
     {
         if (!IsBusy)
@@ -608,7 +667,15 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    private bool CanSave() => Document is { IsDirty: true } && !IsBusy;
+
+    private bool HasIdleDocument() => Document is not null && !IsBusy;
+
+    private bool HasIdleSelection() => _selectedItems.Count > 0 && !IsBusy;
+
+    private bool HasSingleIdleSelection() => _selectedItems.Count == 1 && !IsBusy;
+
+    [RelayCommand(CanExecute = nameof(HasIdleDocument))]
     private async Task SaveAsAsync()
     {
         if (!IsBusy)
@@ -625,29 +692,14 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(archivePath));
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            return;
-        }
-
         try
         {
-            using var process = Process.Start(new ProcessStartInfo
-            {
-                FileName = "xdg-open",
-                UseShellExecute = false,
-                ArgumentList = { directory },
-            });
-            if (process is null)
-            {
-                throw new InvalidOperationException("The desktop file manager could not be started.");
-            }
-            StatusText = $"Opened {directory}";
+            await FileManagerService.RevealAsync(archivePath);
+            StatusText = $"Opened {Path.GetDirectoryName(Path.GetFullPath(archivePath))}";
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Open PAK Folder failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Open PAK Folder Failed", exception.Message);
         }
     }
 
@@ -686,7 +738,7 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = $"Undid {target.Action.ToLowerInvariant()}.";
     }
 
-    private bool CanUndo() => _undoHistory.Count > 0 && !IsBusy;
+    private bool CanUndo() => _undoHistory.Count > 0 && !IsBusy && !IsInlineRenameActive;
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
@@ -706,26 +758,29 @@ public partial class MainWindowViewModel : ObservableObject
         StatusText = $"Redid {target.Action.ToLowerInvariant()}.";
     }
 
-    private bool CanRedo() => _redoHistory.Count > 0 && !IsBusy;
+    private bool CanRedo() => _redoHistory.Count > 0 && !IsBusy && !IsInlineRenameActive;
+
+    private bool IsInlineRenameActive =>
+        IsRenamingArchive || _selectedItems.Any(item => item.IsRenaming);
 
     [RelayCommand(CanExecute = nameof(CanGetInfo))]
     private void GetInfo() => GetInfoRequested?.Invoke(this, EventArgs.Empty);
 
     private bool CanGetInfo() => !IsBusy && InfoNodes.Count > 0;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task ContextNewFolderAsync() =>
         await CreateFolderInAsync(ResolveContextDestination());
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task ContextAddFilesAsync() =>
         await AddFilesToAsync(ResolveContextDestination());
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task ContextAddFolderAsync() =>
         await AddFolderToAsync(ResolveContextDestination());
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task NewFolderAsync() => await CreateFolderInAsync(_currentFolder);
 
     private async Task CreateFolderInAsync(ArchiveFolderNode? destination)
@@ -739,19 +794,10 @@ public partial class MainWindowViewModel : ObservableObject
             destination,
             "New Folder",
             preserveExtension: false);
-        var name = (await _interactionService.PromptAsync(
-            "New folder",
-            "Enter a name for the folder:",
-            initialName))?.Trim();
-        if (string.IsNullOrEmpty(name))
-        {
-            return;
-        }
-
         try
         {
             var history = CaptureHistory("Create Folder");
-            var folder = ArchiveTreeEditor.CreateFolder(destination, name);
+            var folder = ArchiveTreeEditor.CreateFolder(destination, initialName);
             RecordMutation(history);
             MarkDirty($"Created folder '{folder.Name}'.");
             if (!ReferenceEquals(destination, _currentFolder))
@@ -759,14 +805,15 @@ public partial class MainWindowViewModel : ObservableObject
                 NavigateToFolder(destination);
             }
             RefreshAfterMutation(folder);
+            Rename();
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Create folder failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Create Folder Failed", exception.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task AddFilesAsync() => await AddFilesToAsync(_currentFolder);
 
     private async Task AddFilesToAsync(ArchiveFolderNode? destination)
@@ -783,7 +830,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanModifyCurrentFolder))]
     private async Task AddFolderAsync() => await AddFolderToAsync(_currentFolder);
 
     private async Task AddFolderToAsync(ArchiveFolderNode? destination)
@@ -800,7 +847,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasSingleIdleSelection))]
     private void Rename()
     {
         if (_selectedItems.Count != 1 || IsBusy)
@@ -813,12 +860,107 @@ public partial class MainWindowViewModel : ObservableObject
         RenameRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    public void BeginArchiveRename()
+    {
+        if (!CanRenameArchive || IsRenamingArchive)
+        {
+            return;
+        }
+
+        ArchiveEditName = ArchiveDisplayName;
+        IsRenamingArchive = true;
+    }
+
+    public void CancelArchiveRename() => IsRenamingArchive = false;
+
+    /// <summary>Renames the archive file itself, keeping the open document pointed at it.</summary>
+    public async Task<bool> CommitArchiveRenameAsync(string proposedName)
+    {
+        ArgumentNullException.ThrowIfNull(proposedName);
+        if (!IsRenamingArchive)
+        {
+            return false;
+        }
+
+        IsRenamingArchive = false;
+        if (Document?.FilePath is not { Length: > 0 } currentPath)
+        {
+            return false;
+        }
+
+        var name = proposedName.Trim();
+        if (name.Length == 0)
+        {
+            await _interactionService.ShowErrorAsync("Rename Failed", "The name cannot be empty.");
+            return false;
+        }
+
+        var currentName = Path.GetFileName(currentPath);
+        if (string.Equals(currentName, name, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            await _interactionService.ShowErrorAsync("Rename Failed", $"'{name}' is not a valid file name.");
+            return false;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(currentPath);
+            if (string.IsNullOrEmpty(directory))
+            {
+                throw new InvalidOperationException($"'{currentPath}' has no containing folder.");
+            }
+
+            // A change of case alone may name the same file; File.Move tells the two apart.
+            var targetPath = Path.Combine(directory, name);
+            if (!string.Equals(currentPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
+                Path.Exists(targetPath))
+            {
+                await _interactionService.ShowErrorAsync(
+                    "Rename Failed",
+                    $"'{name}' already exists in this folder.");
+                return false;
+            }
+
+            /* Changing the extension leaves a file the format handlers may no longer recognize. */
+            if (!string.Equals(
+                    Path.GetExtension(currentName),
+                    Path.GetExtension(name),
+                    StringComparison.OrdinalIgnoreCase) &&
+                !await _interactionService.ConfirmAsync(
+                    "Change Extension",
+                    $"'{name}' uses a different extension than '{currentName}'. " +
+                    "The archive contents stay in their current format, and the renamed file " +
+                    "may no longer open as expected. Rename anyway?",
+                    "Rename"))
+            {
+                return false;
+            }
+
+            File.Move(currentPath, targetPath);
+            Document.FilePath = targetPath;
+            RecordRecentFile(targetPath);
+            NotifyArchiveNameChanged();
+            StatusText = $"Renamed archive to '{name}'.";
+            return true;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            await _interactionService.ShowErrorAsync("Rename Failed", exception.Message);
+            return false;
+        }
+    }
+
     public async Task<bool> CommitItemRenameAsync(ArchiveItemViewModel item, string proposedName)
     {
         var name = proposedName.Trim();
         if (string.IsNullOrEmpty(name))
         {
-            await _interactionService.ShowErrorAsync("Rename failed", "The name cannot be empty.");
+            await _interactionService.ShowErrorAsync("Rename Failed", "The name cannot be empty.");
             return false;
         }
 
@@ -841,12 +983,12 @@ public partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Rename failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Rename Failed", exception.Message);
             return false;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasIdleSelection))]
     private async Task DeleteAsync()
     {
         var items = _selectedItems.ToList();
@@ -861,7 +1003,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (_settings.ConfirmDeletion)
         {
             var confirmed = await _interactionService.ConfirmAsync(
-                items.Count == 1 ? "Delete item" : "Delete items",
+                items.Count == 1 ? "Delete Item" : "Delete Items",
                 $"Delete {description} from this archive? Folder contents will also be removed.",
                 "Delete");
             if (!confirmed)
@@ -883,11 +1025,11 @@ public partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            await _interactionService.ShowErrorAsync("Delete failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Delete Failed", exception.Message);
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasIdleSelection))]
     private async Task ExportAsync()
     {
         var items = _selectedItems.ToList();
@@ -938,7 +1080,7 @@ public partial class MainWindowViewModel : ObservableObject
             IsBusy = false;
         }
 
-        await ReportFailuresAsync("Some items were not exported", failures);
+        await ReportFailuresAsync("Some Items Were Not Exported", failures);
     }
 
     /// <summary>
@@ -954,7 +1096,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         if (_settings.ConfirmOverwrite &&
             !await _interactionService.ConfirmAsync(
-                "Replace existing item?",
+                "Replace Existing Item?",
                 $"'{name}' already exists in this folder. Do you want to replace it?",
                 "Replace"))
         {
@@ -997,7 +1139,7 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             StatusText = "Image conversion failed.";
-            await _interactionService.ShowErrorAsync("Save Image As failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Save Image As Failed", exception.Message);
         }
         finally
         {
@@ -1084,7 +1226,7 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             StatusText = "Model skin export failed.";
-            await _interactionService.ShowErrorAsync("Save Model Skins As failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Save Model Skins As Failed", exception.Message);
         }
         finally
         {
@@ -1166,7 +1308,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = "BSP texture export failed.";
             await _interactionService.ShowErrorAsync(
-                "Save BSP Textures As failed", exception.Message);
+                "Save BSP Textures As Failed", exception.Message);
         }
         finally
         {
@@ -1247,7 +1389,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = "WAD texture export failed.";
             await _interactionService.ShowErrorAsync(
-                "Save WAD Textures As failed", exception.Message);
+                "Save WAD Textures As Failed", exception.Message);
         }
         finally
         {
@@ -1312,7 +1454,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasSingleIdleSelection))]
     private async Task OpenSelectedAsync()
     {
         if (_selectedItems.Count == 1)
@@ -1321,7 +1463,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanGoUp))]
     private void Up()
     {
         if (!IsBusy && _currentFolder?.Parent is { } parent)
@@ -1330,12 +1472,18 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    private bool CanGoUp() => !IsBusy && _currentFolder?.Parent is not null;
+
+    private bool IsReachableHistoryFolder(ArchiveFolderNode folder) =>
+        !ReferenceEquals(folder, _currentFolder) && _folderLookup.ContainsKey(folder);
+
+    [RelayCommand(CanExecute = nameof(CanGoBack))]
     private void Back()
     {
         while (_backHistory.TryPop(out var folder))
         {
-            if (!_folderLookup.TryGetValue(folder, out var folderViewModel))
+            if (ReferenceEquals(folder, _currentFolder) ||
+                !_folderLookup.TryGetValue(folder, out var folderViewModel))
             {
                 continue;
             }
@@ -1350,12 +1498,13 @@ public partial class MainWindowViewModel : ObservableObject
         NotifyNavigationStateChanged();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanGoForward))]
     private void Forward()
     {
         while (_forwardHistory.TryPop(out var folder))
         {
-            if (!_folderLookup.TryGetValue(folder, out var folderViewModel))
+            if (ReferenceEquals(folder, _currentFolder) ||
+                !_folderLookup.TryGetValue(folder, out var folderViewModel))
             {
                 continue;
             }
@@ -1370,7 +1519,7 @@ public partial class MainWindowViewModel : ObservableObject
         NotifyNavigationStateChanged();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasIdleDocument))]
     private void Refresh()
     {
         if (!IsBusy)
@@ -1378,6 +1527,16 @@ public partial class MainWindowViewModel : ObservableObject
             RebuildFolderTree(_currentFolder ?? Document?.Root);
             StatusText = "Refreshed current folder.";
         }
+    }
+
+    /// <summary>Sorts every view by a column, reversing the order when it is already sorted by it.</summary>
+    public void SortBy(ArchiveSortColumn column)
+    {
+        _sortDescending = _sortColumn == column && !_sortDescending;
+        _sortColumn = column;
+        OnPropertyChanged(nameof(SortColumn));
+        OnPropertyChanged(nameof(IsSortDescending));
+        RebuildCurrentItems(_selectedItems.FirstOrDefault()?.Node);
     }
 
     [RelayCommand]
@@ -1410,10 +1569,11 @@ public partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(LargeIconCardWidth));
         OnPropertyChanged(nameof(LargeIconPreviewWidth));
         OnPropertyChanged(nameof(LargeIconPreviewHeight));
-        OnPropertyChanged(nameof(LargeIconFontSize));
+        OnPropertyChanged(nameof(LargeIconGlyphWidth));
+        OnPropertyChanged(nameof(LargeIconGlyphHeight));
         ZoomInIconsCommand.NotifyCanExecuteChanged();
         ZoomOutIconsCommand.NotifyCanExecuteChanged();
-        StatusText = $"Large icon size: {(_iconZoomLevel == 0 ? "Small" : _iconZoomLevel == 2 ? "Large" : "Medium")}";
+        StatusText = $"Icon size: {_iconZoomLevel + 1} of 3";
     }
 
     [RelayCommand]
@@ -1447,7 +1607,7 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             StatusText = "Open failed.";
-            await _interactionService.ShowErrorAsync("Open failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Open Failed", exception.Message);
         }
         finally
         {
@@ -1471,7 +1631,8 @@ public partial class MainWindowViewModel : ObservableObject
                 : Path.GetFileName(Document.FilePath);
             path = await _interactionService.PickArchiveSavePathAsync(
                 suggestedName,
-                Document.FormatId);
+                Document.FormatId,
+                Document.FilePath);
         }
 
         if (string.IsNullOrWhiteSpace(path))
@@ -1488,10 +1649,7 @@ public partial class MainWindowViewModel : ObservableObject
             _savedRevision = _currentRevision;
             RecordRecentFile(path);
             RebuildFolderTree(_currentFolder ?? Document.Root);
-            OnPropertyChanged(nameof(WindowTitle));
-            OnPropertyChanged(nameof(ArchiveDisplayName));
-            OnPropertyChanged(nameof(SearchPlaceholder));
-            OpenPakFolderCommand.NotifyCanExecuteChanged();
+            NotifyArchiveNameChanged();
             StatusText = $"Saved {Path.GetFileName(path)}";
             if (backupWarning is not null)
             {
@@ -1502,7 +1660,7 @@ public partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             StatusText = "Save failed.";
-            await _interactionService.ShowErrorAsync("Save failed", exception.Message);
+            await _interactionService.ShowErrorAsync("Save Failed", exception.Message);
             return false;
         }
         finally
@@ -1529,8 +1687,12 @@ public partial class MainWindowViewModel : ObservableObject
 
     private void LoadDocument(ArchiveDocument document)
     {
+        IsRenamingArchive = false;
+        _contextTarget = null;
+        _folderLookup.Clear();
         _undoHistory.Clear();
         _redoHistory.Clear();
+        _nextRevision = 0;
         _currentRevision = 0;
         _savedRevision = 0;
         _backHistory.Clear();
@@ -1545,7 +1707,9 @@ public partial class MainWindowViewModel : ObservableObject
         SearchText = string.Empty;
         RebuildFolderTree(document.Root);
         SetSelectedItems([]);
+        NotifyNavigationStateChanged();
         OnPropertyChanged(nameof(WindowTitle));
+        ArchiveTreeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void RebuildFolderTree(ArchiveFolderNode? folderToSelect)
@@ -1555,13 +1719,19 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        // Matched by path because undo and redo replace the folders themselves.
+        var expandedPaths = _folderLookup.Values
+            .Where(folder => folder.IsExpanded)
+            .Select(folder => folder.Folder.FullPath)
+            .ToHashSet(StringComparer.Ordinal);
         _folderLookup.Clear();
         FolderRoots.Clear();
 
         var rootViewModel = BuildFolderTree(
             Document.Root,
             Document.DisplayName,
-            isExpanded: true);
+            expandedPaths);
+        rootViewModel.IsExpanded = true;
         // Expand the path before binding the rebuilt tree so the selection is visible.
         for (var parent = folderToSelect?.Parent; parent is not null; parent = parent.Parent)
         {
@@ -1580,15 +1750,16 @@ public partial class MainWindowViewModel : ObservableObject
     private FolderNodeViewModel BuildFolderTree(
         ArchiveFolderNode folder,
         string displayName,
-        bool isExpanded = false)
+        HashSet<string> expandedPaths)
     {
-        var viewModel = new FolderNodeViewModel(folder, displayName, isExpanded);
+        var viewModel = new FolderNodeViewModel(
+            folder, displayName, expandedPaths.Contains(folder.FullPath));
         _folderLookup[folder] = viewModel;
         foreach (var child in folder.Folders.OrderBy(
                      candidate => candidate.Name,
                      StringComparer.OrdinalIgnoreCase))
         {
-            viewModel.Children.Add(BuildFolderTree(child, child.Name));
+            viewModel.Children.Add(BuildFolderTree(child, child.Name, expandedPaths));
         }
         return viewModel;
     }
@@ -1608,6 +1779,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (_currentFolder is null || Document is null)
         {
             OnPropertyChanged(nameof(SearchResultText));
+            OnPropertyChanged(nameof(HasNoSearchResults));
             return;
         }
 
@@ -1616,19 +1788,22 @@ public partial class MainWindowViewModel : ObservableObject
         var nodes = searchAllPaths
             ? EnumerateDescendants(Document.Root)
             : _currentFolder.Children;
-        var items = SortByPreference(nodes
+        var items = SortItems(nodes
             .Select(node => new ArchiveItemViewModel(
                 node,
                 ArchiveThumbnailService.CanCreateThumbnail(node)
                     ? () => _thumbnailService.GetThumbnail(node)
-                    : null))
+                    : null,
+                searchAllPaths ? node.FullPath : null))
             .Where(item => !searchAllPaths || MatchesArchiveSearch(item, query)));
         foreach (var item in items)
         {
+            item.PropertyChanged += OnItemPropertyChanged;
             CurrentItems.Add(item);
         }
 
         OnPropertyChanged(nameof(SearchResultText));
+        OnPropertyChanged(nameof(HasNoSearchResults));
 
         var selectedItem = nodeToSelect is null
             ? null
@@ -1639,28 +1814,49 @@ public partial class MainWindowViewModel : ObservableObject
             : $"{CurrentItems.Count} item(s) in {CurrentFolderPath}";
     }
 
-    /// <summary>Orders a folder's items by the preferred column, folders first as on macOS.</summary>
-    private IOrderedEnumerable<ArchiveItemViewModel> SortByPreference(
-        IEnumerable<ArchiveItemViewModel> items)
+    /// <summary>Orders items by the current sort column, folders first as on macOS.</summary>
+    private List<ArchiveItemViewModel> SortItems(IEnumerable<ArchiveItemViewModel> items)
     {
-        var ascending = _settings.DefaultSortAscending;
-        var ordered = items.OrderByDescending(item => item.IsFolder);
-        return _settings.DefaultSort switch
+        var sorted = items.ToList();
+        sorted.Sort((left, right) =>
         {
-            DefaultSortPreference.Type => ascending
-                ? ordered.ThenBy(item => item.TypeText, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                : ordered.ThenByDescending(item => item.TypeText, StringComparer.OrdinalIgnoreCase)
-                    .ThenByDescending(item => item.Name, StringComparer.OrdinalIgnoreCase),
-            DefaultSortPreference.Size => ascending
-                ? ordered.ThenBy(item => item.SizeBytes)
-                    .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                : ordered.ThenByDescending(item => item.SizeBytes)
-                    .ThenByDescending(item => item.Name, StringComparer.OrdinalIgnoreCase),
-            _ => ascending
-                ? ordered.ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                : ordered.ThenByDescending(item => item.Name, StringComparer.OrdinalIgnoreCase),
-        };
+            if (left.IsFolder != right.IsFolder)
+            {
+                return left.IsFolder ? -1 : 1;
+            }
+
+            var comparison = _sortColumn switch
+            {
+                ArchiveSortColumn.Type => CompareText(left.TypeText, right.TypeText),
+                ArchiveSortColumn.Details => CompareText(left.DetailsText, right.DetailsText),
+                ArchiveSortColumn.Size => left.SizeBytes.CompareTo(right.SizeBytes),
+                ArchiveSortColumn.Modified => left.ModifiedSortValue.CompareTo(right.ModifiedSortValue),
+                _ => 0,
+            };
+            if (comparison == 0)
+            {
+                comparison = CompareText(left.Name, right.Name);
+            }
+            // Search results can repeat a name, and List.Sort does not keep equal items in order.
+            if (comparison == 0)
+            {
+                comparison = string.CompareOrdinal(left.SearchPath, right.SearchPath);
+            }
+            return _sortDescending ? -comparison : comparison;
+        });
+        return sorted;
+    }
+
+    private static int CompareText(string left, string right) =>
+        StringComparer.OrdinalIgnoreCase.Compare(left, right);
+
+    private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ArchiveItemViewModel.IsRenaming))
+        {
+            UndoCommand.NotifyCanExecuteChanged();
+            RedoCommand.NotifyCanExecuteChanged();
+        }
     }
 
     private static IEnumerable<ArchiveNode> EnumerateDescendants(ArchiveFolderNode root)
@@ -1725,6 +1921,7 @@ public partial class MainWindowViewModel : ObservableObject
         RebuildFolderTree(currentFolder);
         RebuildCurrentItems(nodeToSelect);
         StatusText = status;
+        ArchiveTreeChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void MarkDirty(string status)
@@ -1736,6 +1933,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         Document.IsDirty = true;
         OnPropertyChanged(nameof(WindowTitle));
+        SaveCommand.NotifyCanExecuteChanged();
         StatusText = status;
     }
 
@@ -1756,6 +1954,11 @@ public partial class MainWindowViewModel : ObservableObject
             _forwardHistory.Clear();
         }
         SelectFolderCore(folderViewModel);
+        for (var parent = folder.Parent; parent is not null; parent = parent.Parent)
+        {
+            _folderLookup[parent].IsExpanded = true;
+        }
+        folderViewModel.IsExpanded = true;
         NotifyNavigationStateChanged();
     }
 
@@ -1771,17 +1974,43 @@ public partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanGoForward));
-        SaveImageAsCommand.NotifyCanExecuteChanged();
-        SaveModelSkinAsCommand.NotifyCanExecuteChanged();
-        SaveBspTexturesAsCommand.NotifyCanExecuteChanged();
-        SaveWadTexturesAsCommand.NotifyCanExecuteChanged();
-        PlayDemoInBrowserCommand.NotifyCanExecuteChanged();
-        UndoCommand.NotifyCanExecuteChanged();
-        RedoCommand.NotifyCanExecuteChanged();
-        OpenPakFolderCommand.NotifyCanExecuteChanged();
-        GetInfoCommand.NotifyCanExecuteChanged();
-        ZoomInIconsCommand.NotifyCanExecuteChanged();
-        ZoomOutIconsCommand.NotifyCanExecuteChanged();
+        NotifyCommandStatesChanged();
+    }
+
+    /// <summary>Refreshes everything that shows the archive's file name.</summary>
+    private void NotifyArchiveNameChanged()
+    {
+        if (Document is { } document &&
+            _folderLookup.TryGetValue(document.Root, out var root))
+        {
+            root.DisplayName = document.DisplayName;
+        }
+        OnPropertyChanged(nameof(WindowTitle));
+        OnPropertyChanged(nameof(ArchiveDisplayName));
+        OnPropertyChanged(nameof(CanRenameArchive));
+        OnPropertyChanged(nameof(ArchiveNameToolTip));
+        OnPropertyChanged(nameof(SearchPlaceholder));
+        NotifyCommandStatesChanged();
+    }
+
+    private void NotifyCommandStatesChanged()
+    {
+        IRelayCommand[] commands =
+        [
+            SaveCommand, SaveAsCommand, OpenPakFolderCommand,
+            UndoCommand, RedoCommand,
+            AddFilesCommand, AddFolderCommand, NewFolderCommand,
+            ContextAddFilesCommand, ContextAddFolderCommand, ContextNewFolderCommand,
+            OpenSelectedCommand, RenameCommand, DeleteCommand, ExportCommand, GetInfoCommand,
+            SaveImageAsCommand, SaveModelSkinAsCommand, SaveBspTexturesAsCommand, SaveWadTexturesAsCommand,
+            PlayDemoInBrowserCommand,
+            BackCommand, ForwardCommand, UpCommand, RefreshCommand,
+            ZoomInIconsCommand, ZoomOutIconsCommand,
+        ];
+        foreach (var command in commands)
+        {
+            command.NotifyCanExecuteChanged();
+        }
     }
 
     private void SetViewMode(ArchiveViewMode mode)
@@ -1890,7 +2119,7 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = "No items were added.";
         }
-        await ReportFailuresAsync("Some items were not added", failures);
+        await ReportFailuresAsync("Some Items Were Not Added", failures);
     }
 
     private async Task ReportFailuresAsync(string title, List<string> failures)

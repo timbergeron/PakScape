@@ -4,6 +4,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using PakScape.Linux.Models;
+using PakScape.Linux.Services;
 using PakStudio.Core.Nodes;
 using PakStudio.Core.Preview;
 
@@ -11,6 +14,11 @@ namespace PakScape.Linux.Views;
 
 public sealed class ItemInfoWindow : Window
 {
+    private readonly Image _thumbnailImage;
+    private readonly Avalonia.Controls.Shapes.Path _icon;
+    private Bitmap? _thumbnail;
+    private bool _isClosed;
+
     public ItemInfoWindow(ArchiveNode node, string archiveName)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -24,15 +32,56 @@ public sealed class ItemInfoWindow : Window
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var details = new StackPanel { Spacing = 8 };
-        details.Children.Add(new TextBlock
+        _icon = new Avalonia.Controls.Shapes.Path
         {
-            Text = name,
-            FontSize = 20,
-            FontWeight = FontWeight.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
+            Width = 34,
+            Height = 34,
+            Data = ArchiveIcons.ForNode(node),
+            Fill = Brushes.Transparent,
+            StrokeThickness = 1.5,
+            StrokeJoin = PenLineJoin.Round,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _icon.Classes.Add("preview-muted-icon");
+        _thumbnailImage = new Image { Stretch = Stretch.Uniform };
+        var artwork = new Border
+        {
+            Width = 64,
+            Height = 64,
+            VerticalAlignment = VerticalAlignment.Top,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            ClipToBounds = true,
+            Child = new Grid { Children = { _icon, _thumbnailImage } },
+        };
+        artwork.Classes.Add("audio-artwork");
+
+        var heading = new StackPanel
+        {
+            Margin = new Thickness(18, 3, 0, 0),
+            Spacing = 4,
+            Children =
+            {
+                new SelectableTextBlock
+                {
+                    Text = name,
+                    FontSize = 19,
+                    FontWeight = FontWeight.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                new TextBlock { Text = TypeText(node), Opacity = 0.72 },
+            },
+        };
+        Grid.SetColumn(heading, 1);
+
+        var details = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 10, 0) };
+        details.Children.Add(new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            Children = { artwork, heading },
         });
-        details.Children.Add(new TextBlock { Text = TypeText(node), Opacity = 0.72 });
         details.Children.Add(new Separator { Margin = new Thickness(0, 10) });
         AddDetail(details, "Archive", archiveName);
         AddDetail(details, "Path", node.FullPath);
@@ -74,7 +123,11 @@ public sealed class ItemInfoWindow : Window
         {
             Content = "Done",
             MinWidth = 88,
+            Margin = new Thickness(0, 14, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            IsDefault = true,
+            IsCancel = true,
         };
         done.Click += (_, _) => Close();
         var layout = new Grid
@@ -91,14 +144,47 @@ public sealed class ItemInfoWindow : Window
         layout.Children.Add(done);
         Content = layout;
 
-        KeyDown += (_, e) =>
+        /* The heading and values are selectable, so Escape has to work with one focused. */
+        AddHandler(KeyDownEvent, OnPreviewKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Closed += OnClosed;
+        if (ArchiveThumbnailService.CanCreateThumbnail(node))
         {
-            if (e.Key == Key.Escape)
-            {
-                Close();
-                e.Handled = true;
-            }
-        };
+            _ = LoadThumbnailAsync(node);
+        }
+    }
+
+    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Renders a private copy. The archive window disposes its cached thumbnails on every
+    /// edit, and this window outlives those.
+    /// </summary>
+    private async Task LoadThumbnailAsync(ArchiveNode node)
+    {
+        var thumbnail = await Task.Run(() => ArchiveThumbnailService.CreateThumbnail(node));
+        if (_isClosed)
+        {
+            thumbnail?.Dispose();
+            return;
+        }
+        _thumbnail = thumbnail;
+        _thumbnailImage.Source = thumbnail;
+        _icon.IsVisible = thumbnail is null;
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _isClosed = true;
+        _thumbnailImage.Source = null;
+        _thumbnail?.Dispose();
+        _thumbnail = null;
     }
 
     private static void AddDetail(Panel panel, string label, string value)

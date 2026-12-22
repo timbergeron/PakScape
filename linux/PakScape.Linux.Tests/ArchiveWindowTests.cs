@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -16,9 +15,11 @@ namespace PakScape.Linux.Tests;
 public sealed class ArchiveWindowTests
 {
     [Fact]
-    public void TextEditingAndNavigationKeepTheirOwnShortcuts()
+    public void TextEditingAndNavigationKeepTheirOwnShortcuts() =>
+        HeadlessUi.Run(ExerciseShortcuts);
+
+    private static void ExerciseShortcuts()
     {
-        AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
         var state = Directory.CreateTempSubdirectory();
         using var transfer = new LinuxArchiveFileTransferService();
         using var thumbnails = new ArchiveThumbnailService();

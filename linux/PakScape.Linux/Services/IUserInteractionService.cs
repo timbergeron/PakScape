@@ -10,7 +10,7 @@ public interface IUserInteractionService
 
     Task<string?> PickArchiveToOpenAsync();
 
-    Task<string?> PickArchiveSavePathAsync(string suggestedFileName, string formatId);
+    Task<string?> PickArchiveSavePathAsync(string suggestedFileName, string formatId, string? existingPath = null);
 
     Task<IReadOnlyList<string>> PickFilesToAddAsync();
 
@@ -19,8 +19,6 @@ public interface IUserInteractionService
     Task<string?> PickExportDirectoryAsync();
 
     Task<string?> PickImageSavePathAsync(string suggestedFileName, string formatId);
-
-    Task<string?> PromptAsync(string title, string message, string initialValue);
 
     Task ShowInfoAsync(string title, string message);
 

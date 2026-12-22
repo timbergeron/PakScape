@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -96,6 +97,14 @@ public sealed class SettingsWindow : Window
 
         SelectTab(_tabs[0]);
         ActualThemeVariantChanged += (_, _) => RefreshTabColors();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                Close();
+                e.Handled = true;
+            }
+        };
     }
 
     private void AddTab(Panel tabStrip, Panel pages, string title, Shapes.Path icon, Control page)
