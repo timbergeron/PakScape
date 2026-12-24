@@ -53,10 +53,26 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
         ArgumentNullException.ThrowIfNull(document);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var output = Serialize(document);
+        // Listing the files is quick and settles what this save contains. Building and
+        // writing the archive is not, so it must not hold up the caller's thread.
+        var files = ListFiles(document);
         var fullPath = Path.GetFullPath(path);
+        await Task.Run(() => WriteAsync(files, fullPath, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+
+        document.FilePath = fullPath;
+        document.FormatId = FormatId;
+        document.IsDirty = false;
+    }
+
+    private static async Task WriteAsync(
+        List<PakFile> files,
+        string fullPath,
+        CancellationToken cancellationToken)
+    {
+        var output = Serialize(files);
         var directory = Path.GetDirectoryName(fullPath)
-            ?? throw new ArgumentException("The destination path has no parent directory.", nameof(path));
+            ?? throw new ArgumentException("The destination path has no parent directory.", nameof(fullPath));
         Directory.CreateDirectory(directory);
 
         var tempPath = Path.Combine(
@@ -103,10 +119,6 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
                 }
             }
         }
-
-        document.FilePath = fullPath;
-        document.FormatId = FormatId;
-        document.IsDirty = false;
     }
 
     public ArchiveDocument Parse(ReadOnlySpan<byte> bytes)
@@ -207,11 +219,22 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
     public byte[] Serialize(ArchiveDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        return Serialize(ListFiles(document));
+    }
 
-        var files = ArchiveTreeBuilder
+    /// <summary>
+    /// Copies out each file's path and contents, so later edits to the tree cannot reach a
+    /// save in progress. Contents are replaced rather than changed in place, so sharing
+    /// the arrays is safe.
+    /// </summary>
+    private static List<PakFile> ListFiles(ArchiveDocument document) =>
+        ArchiveTreeBuilder
             .FlattenFiles(document.Root)
-            .OrderBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => new PakFile(entry.Path, entry.File.Data))
             .ToList();
+
+    private static byte[] Serialize(List<PakFile> files)
+    {
         ArchiveSafetyLimits.EnsureEntryCount(files.Count, "The PAK archive");
 
         // Validate and place every file first, so the archive is written once
@@ -219,7 +242,7 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
         var directory = new List<(byte[] Name, byte[] Data, int Offset)>(files.Count);
         var encodedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long totalPayloadSize = 0;
-        foreach (var entry in files)
+        foreach (var entry in files.OrderBy(file => file.Path, StringComparer.OrdinalIgnoreCase))
         {
             var relativePath = PathHelper.ToRelativeArchivePath(entry.Path);
             if (relativePath.Length == 0)
@@ -235,7 +258,7 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
                     $"Path '{relativePath}' conflicts with another path when encoded as a PAK name.");
             }
 
-            var data = entry.File.Data;
+            var data = entry.Data;
             ArchiveSafetyLimits.EnsureFileSize(data.LongLength, $"PAK entry '{relativePath}'");
             ArchiveSafetyLimits.EnsureTotalSize(
                 totalPayloadSize,
@@ -379,6 +402,8 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
     {
         BinaryPrimitives.WriteInt32LittleEndian(output.AsSpan(offset, sizeof(int)), value);
     }
+
+    private sealed record PakFile(string Path, byte[] Data);
 
     private sealed record PakDirectoryEntry(string Path, int Offset, int Length);
 }

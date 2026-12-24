@@ -9,6 +9,7 @@ using PakScape.Linux.Services;
 using PakScape.Linux.Views;
 using PakStudio.Core.Nodes;
 using PakStudio.Core.Operations;
+using PakStudio.Formats.Pak;
 using Xunit;
 
 namespace PakScape.Linux.Tests;
@@ -200,6 +201,34 @@ public sealed class DesktopParityTests
             folder.Delete(recursive: true);
         }
     }
+
+    [Fact]
+    public void RenamingDuringASaveLeavesTheArchiveUnsaved() => HeadlessUi.Run(() =>
+    {
+        using var app = new ArchiveWindowHarness();
+        var path = Path.Combine(app.Folder.FullName, "pak0.pak");
+        app.Interaction.SavePath = path;
+        ArchiveTreeBuilder.AddFile(app.Model.Document!.Root, "readme.txt", [1]);
+        app.Model.RefreshCommand.Execute(null);
+        app.Pump();
+
+        // The rename arrives before the window is told that the save has finished.
+        app.Model.SaveAsCommand.Execute(null);
+        _ = app.Model.CommitItemRenameAsync(Assert.Single(app.Model.CurrentItems), "renamed.txt");
+        app.PumpUntil(() => !app.Model.IsBusy);
+
+        Assert.Empty(app.Interaction.Errors);
+        Assert.Equal("renamed.txt", Assert.Single(app.Model.CurrentItems).Name);
+        Assert.True(app.Model.Document!.IsDirty);
+        var saved = new PakFormatHandler().Parse(File.ReadAllBytes(path));
+        Assert.Equal("readme.txt", Assert.Single(saved.Root.Files).Name);
+
+        app.Model.SaveCommand.Execute(null);
+        app.PumpUntil(() => !app.Model.IsBusy);
+        Assert.False(app.Model.Document!.IsDirty);
+        saved = new PakFormatHandler().Parse(File.ReadAllBytes(path));
+        Assert.Equal("renamed.txt", Assert.Single(saved.Root.Files).Name);
+    });
 
     [Fact]
     public void SearchAndZoomHaveKeyboardShortcuts() => HeadlessUi.Run(() =>

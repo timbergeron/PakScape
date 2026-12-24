@@ -838,9 +838,15 @@ public sealed class MainWindowViewModel : ViewModelBase
         {
             IsBusy = true;
             StatusText = "Saving archive...";
-            var backupWarning = _settings.BackupBeforeSave ? ArchiveBackup.TryCreate(path) : null;
+            var backupWarning = _settings.BackupBeforeSave
+                ? await Task.Run(() => ArchiveBackup.TryCreate(path)).ConfigureAwait(true)
+                : null;
+            // A rename still being typed can land while the archive is written. It is not
+            // part of this save, so it has to leave the archive marked as changed.
+            var savingRevision = _currentRevision;
             await _archiveService.SaveAsync(Document, path).ConfigureAwait(true);
-            _savedRevision = _currentRevision;
+            _savedRevision = savingRevision;
+            Document.IsDirty = _currentRevision != _savedRevision;
             RecordRecentFile(path);
             RebuildFolderTree(_currentFolder ?? Document.Root);
             OnPropertyChanged(nameof(WindowTitle));
@@ -1064,6 +1070,15 @@ public sealed class MainWindowViewModel : ViewModelBase
         IsRenamingArchive = false;
         if (Document?.FilePath is not { Length: > 0 } currentPath)
         {
+            return false;
+        }
+
+        // Moving the file while it is being replaced would leave two copies behind.
+        if (IsBusy)
+        {
+            _messageBoxService.ShowInfo(
+                "Operation in Progress",
+                "Wait for the current archive operation to finish before renaming the archive.");
             return false;
         }
 

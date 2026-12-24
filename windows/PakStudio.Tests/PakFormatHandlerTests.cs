@@ -210,6 +210,61 @@ public sealed class PakFormatHandlerTests
         }
     }
 
+    [Fact]
+    public async Task SaveAsync_LeavesOutEditsMadeAfterItStarts()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"PakStudioTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "test.pak");
+
+        try
+        {
+            var document = new ArchiveDocument();
+            var file = ArchiveTreeBuilder.AddFile(document.Root, "maps/start.txt", [1, 2, 3]);
+
+            var save = _handler.SaveAsync(document, path, TestContext.Current.CancellationToken);
+            ArchiveTreeEditor.Rename(file, "renamed.txt");
+            file.Data = [4];
+            ArchiveTreeBuilder.AddFile(document.Root, "late.txt", [5]);
+            await save;
+
+            var reloaded = await _handler.OpenAsync(path, TestContext.Current.CancellationToken);
+            var savedFile = Assert.Single(ArchiveTreeBuilder.FlattenFiles(reloaded.Root));
+            Assert.Equal("start.txt", savedFile.File.Name);
+            Assert.Equal(new byte[] { 1, 2, 3 }, savedFile.File.Data);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SaveAsync_ReportsInvalidPathsAndLeavesTheDocumentUnsaved()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"PakStudioTests-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var document = new ArchiveDocument { IsDirty = true };
+            ArchiveTreeBuilder.AddFile(document.Root, $"{new string('a', 60)}.txt", [1]);
+
+            await Assert.ThrowsAsync<ArchiveValidationException>(() => _handler.SaveAsync(
+                document,
+                Path.Combine(directory, "test.pak"),
+                TestContext.Current.CancellationToken));
+
+            Assert.True(document.IsDirty);
+            Assert.Null(document.FilePath);
+            Assert.Empty(Directory.EnumerateFiles(directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static byte[] CreatePak(params (string Path, int Offset, byte[] Data)[] entries)
     {
         const int headerSize = 12;

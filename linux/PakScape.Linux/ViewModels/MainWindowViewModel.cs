@@ -892,6 +892,15 @@ public partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
+        // Moving the file while it is being replaced would leave two copies behind.
+        if (IsBusy)
+        {
+            await _interactionService.ShowInfoAsync(
+                "Operation in Progress",
+                "Wait for the current archive operation to finish before renaming the archive.");
+            return false;
+        }
+
         var name = proposedName.Trim();
         if (name.Length == 0)
         {
@@ -1648,9 +1657,15 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsBusy = true;
             StatusText = "Saving archive...";
-            var backupWarning = _settings.BackupBeforeSave ? ArchiveBackup.TryCreate(path) : null;
+            var backupWarning = _settings.BackupBeforeSave
+                ? await Task.Run(() => ArchiveBackup.TryCreate(path))
+                : null;
+            // A rename still being typed can land while the archive is written. It is not
+            // part of this save, so it has to leave the archive marked as changed.
+            var savingRevision = _currentRevision;
             await _archiveService.SaveAsync(Document, path);
-            _savedRevision = _currentRevision;
+            _savedRevision = savingRevision;
+            Document.IsDirty = _currentRevision != _savedRevision;
             RecordRecentFile(path);
             RebuildFolderTree(_currentFolder ?? Document.Root);
             NotifyArchiveNameChanged();

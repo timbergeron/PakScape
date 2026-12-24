@@ -210,6 +210,9 @@ Notable user-visible changes are documented here.
   and build list rows only for the files that match.
 - Windows and Linux open archives with large folders faster, use less memory
   while opening and saving, and rebuild the file list once per edit, not twice.
+- Windows and Linux stay responsive while a large PAK is saved or backed up. An
+  item renamed during a save stays marked as unsaved, and the archive itself
+  cannot be renamed until the save is done.
 - Closing an edited archive on macOS always asks whether to save it. macOS
   otherwise writes the file and says nothing unless "Ask to keep changes when
   closing documents" is on, and saving an archive rewrites the whole file.
