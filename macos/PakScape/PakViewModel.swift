@@ -112,7 +112,7 @@ final class PakViewModel: NSObject, ObservableObject {
     private var audioPreviewProgress: Double = 0
     private var previewImageCacheVersion: UUID?
     private var previewImageCacheUsesDarkAppearance: Bool?
-    private var previewImageCache: [PakNode.ID: NSImage] = [:]
+    private let previewImageCache = PakThumbnailCache<NSImage>()
     private var previewImageMisses: Set<PakNode.ID> = []
     private var previewImageRequests: [PakNode.ID: Task<Void, Never>] = [:]
     private var detailsTextCacheVersion: UUID?
@@ -1453,9 +1453,12 @@ final class PakViewModel: NSObject, ObservableObject {
 
     func previewImage(for node: PakNode) -> NSImage? {
         let previewAppearance = pakScapePreviewAppearance()
-        invalidatePreviewImageCacheIfNeeded(appearance: previewAppearance)
+        refreshPreviewImageCacheIfNeeded(appearance: previewAppearance)
 
-        if let cachedImage = previewImageCache[node.id] {
+        let version = pakFile?.version
+        if let cachedImage = previewImageCache.image(for: node, version: version, source: {
+            thumbnailSource(for: node)
+        }) {
             return cachedImage
         }
         if previewImageMisses.contains(node.id) {
@@ -1471,11 +1474,12 @@ final class PakViewModel: NSObject, ObservableObject {
         }
 
         let ext = (node.name as NSString).pathExtension.lowercased()
-        if Self.companionThumbnailExtensions.contains(ext),
-           let textureNode = companionThumbnailNode(for: node),
-           let data = extractData(for: textureNode),
-           let preview = renderCompanionThumbnail(fileName: textureNode.name, data: data) {
-            previewImageCache[node.id] = preview
+        let companion = companionThumbnailNode(for: node)
+        let source = PakThumbnailSource(node: node, companion: companion)
+        if let companion,
+           let data = extractData(for: companion),
+           let preview = renderCompanionThumbnail(fileName: companion.name, data: data) {
+            previewImageCache.store(preview, for: node, version: version, source: source)
             return preview
         }
 
@@ -1503,7 +1507,7 @@ final class PakViewModel: NSObject, ObservableObject {
                 data: data,
                 appearance: previewAppearance
             ) {
-                previewImageCache[node.id] = preview
+                previewImageCache.store(preview, for: node, version: version, source: source)
                 return preview
             }
         }
@@ -1512,7 +1516,8 @@ final class PakViewModel: NSObject, ObservableObject {
             requestNativeThumbnail(
                 for: node,
                 contentType: nativeContentType,
-                fileExtension: ext
+                fileExtension: ext,
+                source: source
             )
             return nil
         }
@@ -1521,8 +1526,15 @@ final class PakViewModel: NSObject, ObservableObject {
         return nil
     }
 
+    private func thumbnailSource(for node: PakNode) -> PakThumbnailSource {
+        PakThumbnailSource(node: node, companion: companionThumbnailNode(for: node))
+    }
+
+    /// The neighbouring image that stands in for a mesh or animation, which has none of its own.
     private func companionThumbnailNode(for node: PakNode) -> PakNode? {
-        guard let root = pakFile?.root,
+        let ext = (node.name as NSString).pathExtension.lowercased()
+        guard Self.companionThumbnailExtensions.contains(ext),
+              let root = pakFile?.root,
               let folder = parentNode(of: node, in: root) else {
             return nil
         }
@@ -1586,7 +1598,8 @@ final class PakViewModel: NSObject, ObservableObject {
     private func requestNativeThumbnail(
         for node: PakNode,
         contentType: UTType,
-        fileExtension: String
+        fileExtension: String,
+        source thumbnailSource: PakThumbnailSource
     ) {
         guard previewImageRequests.count < Self.maximumPendingNativeThumbnailRequests else { return }
         let isText = contentType.conforms(to: .text)
@@ -1659,15 +1672,24 @@ final class PakViewModel: NSObject, ObservableObject {
                     .generateBestRepresentation(for: request)
 
                 await Self.nativeThumbnailWorkLimiter.release()
-                guard !Task.isCancelled, let self, self.pakFile?.version == version else { return }
-                self.previewImageCache[nodeID] = representation.nsImage
+                guard !Task.isCancelled, let self else { return }
+                /* An edit may have landed meanwhile. Storing the version and source this
+                 * was drawn from lets the next lookup decide whether it still fits. */
+                self.previewImageCache.store(
+                    representation.nsImage,
+                    for: node,
+                    version: version,
+                    source: thumbnailSource
+                )
                 self.previewImageRequests[nodeID] = nil
                 self.objectWillChange.send()
             } catch {
                 await Self.nativeThumbnailWorkLimiter.release()
-                guard !Task.isCancelled, let self, self.pakFile?.version == version else { return }
+                guard !Task.isCancelled, let self else { return }
                 self.previewImageRequests[nodeID] = nil
-                self.previewImageMisses.insert(nodeID)
+                if self.thumbnailSource(for: node) == thumbnailSource {
+                    self.previewImageMisses.insert(nodeID)
+                }
                 self.objectWillChange.send()
             }
         }
@@ -2128,21 +2150,23 @@ final class PakViewModel: NSObject, ObservableObject {
         }
     }
 
-    private func invalidatePreviewImageCacheIfNeeded(appearance: NSAppearance) {
+    private func refreshPreviewImageCacheIfNeeded(appearance: NSAppearance) {
         let currentVersion = pakFile?.version
         let usesDarkAppearance =
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        guard previewImageCacheVersion != currentVersion
-                || previewImageCacheUsesDarkAppearance != usesDarkAppearance else {
-            return
+        if previewImageCacheUsesDarkAppearance != usesDarkAppearance {
+            previewImageCacheUsesDarkAppearance = usesDarkAppearance
+            previewImageRequests.values.forEach { $0.cancel() }
+            previewImageRequests.removeAll(keepingCapacity: true)
+            previewImageCache.removeAll()
+            previewImageMisses.removeAll(keepingCapacity: true)
         }
-
-        previewImageRequests.values.forEach { $0.cancel() }
-        previewImageRequests.removeAll(keepingCapacity: true)
-        previewImageCacheVersion = currentVersion
-        previewImageCacheUsesDarkAppearance = usesDarkAppearance
-        previewImageCache.removeAll(keepingCapacity: true)
-        previewImageMisses.removeAll(keepingCapacity: true)
+        if previewImageCacheVersion != currentVersion {
+            previewImageCacheVersion = currentVersion
+            previewImageCache.removeReleasedNodes()
+            /* A miss can be a passing failure, so an edit gives those files another try. */
+            previewImageMisses.removeAll(keepingCapacity: true)
+        }
     }
 
     func navigate(to folder: PakNode?) {

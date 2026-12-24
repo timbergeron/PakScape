@@ -213,6 +213,8 @@ Notable user-visible changes are documented here.
 - Windows and Linux stay responsive while a large PAK is saved or backed up. An
   item renamed during a save stays marked as unsaved, and the archive itself
   cannot be renamed until the save is done.
+- macOS keeps thumbnails when an archive is edited. Only a file that was renamed,
+  or whose neighbouring preview image changed, is drawn again.
 - Closing an edited archive on macOS always asks whether to save it. macOS
   otherwise writes the file and says nothing unless "Ask to keep changes when
   closing documents" is on, and saving an archive rewrites the whole file.

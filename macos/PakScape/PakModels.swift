@@ -732,6 +732,58 @@ final class PakArchiveSearchCache {
     }
 }
 
+/// What a thumbnail is drawn from. A node keeps its contents for life, since replacing
+/// a file makes a new node, so only names and a borrowed neighbour can change.
+struct PakThumbnailSource: Equatable {
+    let name: String
+    let companionID: PakNode.ID?
+    let companionName: String?
+
+    init(node: PakNode, companion: PakNode? = nil) {
+        name = node.name
+        companionID = companion?.id
+        companionName = companion?.name
+    }
+}
+
+/// Thumbnails that outlive edits to the archive. After an edit, each one is checked
+/// against its source the next time it is shown and dropped only if that changed.
+final class PakThumbnailCache<Image> {
+    private struct Entry {
+        weak var node: PakNode?
+        let image: Image
+        let source: PakThumbnailSource
+        var version: UUID?
+    }
+
+    private var entries: [PakNode.ID: Entry] = [:]
+
+    /// `source` can be costly to work out, so it is only read once per archive version.
+    func image(for node: PakNode, version: UUID?, source: () -> PakThumbnailSource) -> Image? {
+        guard let entry = entries[node.id] else { return nil }
+        if entry.version == version { return entry.image }
+        guard entry.source == source() else {
+            entries[node.id] = nil
+            return nil
+        }
+        entries[node.id]?.version = version
+        return entry.image
+    }
+
+    func store(_ image: Image, for node: PakNode, version: UUID?, source: PakThumbnailSource) {
+        entries[node.id] = Entry(node: node, image: image, source: source, version: version)
+    }
+
+    /// Undo keeps deleted nodes alive, so their thumbnails stay until it lets go of them.
+    func removeReleasedNodes() {
+        entries = entries.filter { $0.value.node != nil }
+    }
+
+    func removeAll() {
+        entries.removeAll(keepingCapacity: true)
+    }
+}
+
 enum PakError: Error, LocalizedError {
     case invalidHeader
     case badDirectory

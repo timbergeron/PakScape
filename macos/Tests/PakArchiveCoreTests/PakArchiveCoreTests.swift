@@ -1503,6 +1503,57 @@ final class PakArchiveCoreTests: XCTestCase {
         XCTAssertEqual(inspectedNodes, indexedNodes * 2)
     }
 
+    func testThumbnailsSurviveEditsThatDoNotChangeTheirSource() {
+        let model = PakNode(name: "v_shot.mdl")
+        let mesh = PakNode(name: "ogre.md5mesh")
+        let skin = PakNode(name: "ogre.png")
+        let cache = PakThumbnailCache<String>()
+        let opened = UUID()
+        cache.store("shot", for: model, version: opened, source: PakThumbnailSource(node: model))
+        cache.store("ogre", for: mesh, version: opened, source: PakThumbnailSource(node: mesh, companion: skin))
+
+        var checks = 0
+        func thumbnail(_ node: PakNode, _ version: UUID, companion: PakNode? = nil) -> String? {
+            cache.image(for: node, version: version, source: {
+                checks += 1
+                return PakThumbnailSource(node: node, companion: companion)
+            })
+        }
+
+        XCTAssertEqual(thumbnail(model, opened), "shot")
+        XCTAssertEqual(checks, 0)
+
+        let edited = UUID()
+        XCTAssertEqual(thumbnail(model, edited), "shot")
+        XCTAssertEqual(thumbnail(model, edited), "shot")
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(thumbnail(mesh, edited, companion: skin), "ogre")
+
+        model.name = "v_axe.mdl"
+        let renamed = UUID()
+        XCTAssertNil(thumbnail(model, renamed))
+        XCTAssertEqual(thumbnail(mesh, renamed, companion: skin), "ogre")
+
+        // A new file with the same name is a different picture.
+        XCTAssertNil(thumbnail(mesh, UUID(), companion: PakNode(name: "ogre.png")))
+    }
+
+    func testThumbnailsOfDeletedNodesLastAsLongAsUndoKeepsThem() {
+        let cache = PakThumbnailCache<String>()
+        let version = UUID()
+        var node: PakNode? = PakNode(name: "a.lmp")
+        let id = node!.id
+        cache.store("a", for: node!, version: version, source: PakThumbnailSource(node: node!))
+
+        cache.removeReleasedNodes()
+        XCTAssertNotNil(cache.image(for: node!, version: version, source: { PakThumbnailSource(node: node!) }))
+
+        node = nil
+        cache.removeReleasedNodes()
+        let sameID = PakNode(name: "a.lmp", id: id)
+        XCTAssertNil(cache.image(for: sameID, version: version, source: { PakThumbnailSource(node: sameID) }))
+    }
+
     private func makeSearchFixture() -> (root: PakNode, start: PakNode, viewModel: PakNode) {
         let root = PakNode(name: "/")
         let maps = PakNode(name: "maps")
