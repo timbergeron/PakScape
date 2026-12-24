@@ -1477,6 +1477,32 @@ final class PakArchiveCoreTests: XCTestCase {
         )
     }
 
+    func testArchiveSearchCacheReusesTheIndexUntilTheArchiveChanges() {
+        let fixture = makeSearchFixture()
+        let pakFile = PakFile(name: "test.pak", data: Data(), entries: [], root: fixture.root)
+        let cache = PakArchiveSearchCache()
+        var inspectedNodes = 0
+        func search(_ query: String) -> [String] {
+            cache.results(in: pakFile, query: query, metadataText: { _ in
+                inspectedNodes += 1
+                return ""
+            }).map(\.path)
+        }
+
+        XCTAssertEqual(search("vshot"), ["/progs/v_shot.mdl"])
+        let indexedNodes = inspectedNodes
+        XCTAssertGreaterThan(indexedNodes, 0)
+        XCTAssertEqual(search("vshot"), ["/progs/v_shot.mdl"])
+        XCTAssertEqual(search("episode1 start"), ["/maps/episode1/start.bsp"])
+        XCTAssertEqual(inspectedNodes, indexedNodes)
+
+        fixture.viewModel.name = "v_axe.mdl"
+        pakFile.version = UUID()
+
+        XCTAssertEqual(search("vaxe"), ["/progs/v_axe.mdl"])
+        XCTAssertEqual(inspectedNodes, indexedNodes * 2)
+    }
+
     private func makeSearchFixture() -> (root: PakNode, start: PakNode, viewModel: PakNode) {
         let root = PakNode(name: "/")
         let maps = PakNode(name: "maps")

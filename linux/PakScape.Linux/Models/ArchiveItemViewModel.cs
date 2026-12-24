@@ -116,8 +116,6 @@ public sealed class ArchiveItemViewModel : ObservableObject
 
     public string DetailsText => _metadata.DetailsColumnText;
 
-    public string SearchableMetadata => _metadata.SearchText;
-
     public string SizeText => Node is ArchiveFileNode file ? FormatSize(file.Size) : "--";
 
     public long SizeBytes => Node is ArchiveFileNode file ? file.Size : 0;

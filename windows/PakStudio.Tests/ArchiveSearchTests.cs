@@ -1,3 +1,5 @@
+using PakStudio.Core.Nodes;
+using PakStudio.Core.Operations;
 using PakStudio.Core.Pathing;
 using Xunit;
 
@@ -32,5 +34,35 @@ public sealed class ArchiveSearchTests
 
         Assert.False(ArchiveSearch.MatchesWildcard(pattern, value));
         Assert.True(ArchiveSearch.MatchesWildcard(pattern, value + "b"));
+    }
+
+    [Theory]
+    [InlineData("shot", true)]
+    [InlineData("VSHOT", true)]
+    [InlineData("progs mdl", true)]
+    [InlineData("mdl file", true)]
+    [InlineData("/progs/v_shot", true)]
+    [InlineData("*.mdl", true)]
+    [InlineData("/progs/*.mdl", true)]
+    [InlineData("v_sh?t.*", true)]
+    [InlineData("shot maps", false)]
+    [InlineData("*.bsp", false)]
+    [InlineData("folder", false)]
+    [InlineData("--", false)]
+    public void QueriesMatchNamesTypesAndPaths(string query, bool expected)
+    {
+        var file = ArchiveTreeBuilder.AddFile(ArchiveFolderNode.CreateRoot(), "progs/v_shot.mdl", []);
+
+        Assert.Equal(expected, new ArchiveSearchQuery(query).Matches(file));
+    }
+
+    [Fact]
+    public void QueriesMatchFoldersAndInspectedMetadata()
+    {
+        var root = ArchiveFolderNode.CreateRoot();
+        var demo = ArchiveTreeBuilder.AddFile(root, "demos/run.dem", "noise maps/e1m3.bsp"u8.ToArray());
+
+        Assert.True(new ArchiveSearchQuery("e1m3").Matches(demo));
+        Assert.True(new ArchiveSearchQuery("demos folder").Matches(Assert.Single(root.Folders)));
     }
 }

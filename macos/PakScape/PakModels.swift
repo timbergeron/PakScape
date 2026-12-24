@@ -319,11 +319,35 @@ struct PakSearchResult {
 /// subsequences, and small typing mistakes. Every query term must match, which
 /// keeps multi-word searches useful even in large archives.
 enum PakArchiveSearch {
+    /// Search text for every node in an archive, prepared once.
+    ///
+    /// Normalizing names, paths, and metadata costs far more than matching them,
+    /// so callers that search the same tree repeatedly should keep the index
+    /// until the tree changes.
+    struct Index {
+        fileprivate let candidates: [Candidate]
+
+        init(root: PakNode, metadataText: (PakNode) -> String = { _ in "" }) {
+            var candidates: [Candidate] = []
+            PakArchiveSearch.collectCandidates(
+                in: root,
+                parentPath: "",
+                metadataText: metadataText,
+                candidates: &candidates
+            )
+            self.candidates = candidates
+        }
+    }
+
     static func search(
         root: PakNode,
         query: String,
         metadataText: (PakNode) -> String = { _ in "" }
     ) -> [PakSearchResult] {
+        search(index: Index(root: root, metadataText: metadataText), query: query)
+    }
+
+    static func search(index: Index, query: String) -> [PakSearchResult] {
         let rawQuery = normalize(query).trimmingCharacters(in: .whitespacesAndNewlines)
         let isPathQuery = rawQuery.contains("/")
         let normalizedQuery = rawQuery
@@ -336,32 +360,24 @@ enum PakArchiveSearch {
             .compactMap(searchableTerm)
         guard !terms.isEmpty else { return [] }
 
-        var results: [PakSearchResult] = []
-        collectMatches(
-            in: root,
-            parentPath: "",
-            normalizedQuery: normalizedQuery,
-            terms: terms,
-            isPathQuery: isPathQuery,
-            allowsFuzzyMatching: false,
-            metadataText: metadataText,
-            results: &results
-        )
+        func matches(allowsFuzzyMatching: Bool) -> [PakSearchResult] {
+            index.candidates.compactMap { candidate in
+                matchScore(
+                    candidate: candidate,
+                    normalizedQuery: normalizedQuery,
+                    terms: terms,
+                    isPathQuery: isPathQuery,
+                    allowsFuzzyMatching: allowsFuzzyMatching
+                ).map { PakSearchResult(node: candidate.node, path: candidate.displayPath, score: $0) }
+            }
+        }
 
         // Keep live filtering predictable. Fuzzy matches are useful for a typo,
         // but they should never keep unrelated rows visible alongside genuine
         // substring, extension, glob, or path matches.
+        var results = matches(allowsFuzzyMatching: false)
         if results.isEmpty {
-            collectMatches(
-                in: root,
-                parentPath: "",
-                normalizedQuery: normalizedQuery,
-                terms: terms,
-                isPathQuery: isPathQuery,
-                allowsFuzzyMatching: true,
-                metadataText: metadataText,
-                results: &results
-            )
+            results = matches(allowsFuzzyMatching: true)
         }
 
         return results.sorted { lhs, rhs in
@@ -370,7 +386,9 @@ enum PakArchiveSearch {
         }
     }
 
-    private struct Candidate {
+    fileprivate struct Candidate {
+        let node: PakNode
+        let displayPath: String
         let name: String
         let stem: String
         let fileExtension: String
@@ -383,62 +401,36 @@ enum PakArchiveSearch {
         let compactMetadata: String
     }
 
-    private static func collectMatches(
+    private static func collectCandidates(
         in parent: PakNode,
         parentPath: String,
-        normalizedQuery: String,
-        terms: [String],
-        isPathQuery: Bool,
-        allowsFuzzyMatching: Bool,
         metadataText: (PakNode) -> String,
-        results: inout [PakSearchResult]
+        candidates: inout [Candidate]
     ) {
         for node in parent.children ?? [] {
             let path = parentPath.isEmpty ? node.name : parentPath + "/" + node.name
-            if let score = matchScore(
-                node: node,
-                path: path,
-                normalizedQuery: normalizedQuery,
-                terms: terms,
-                isPathQuery: isPathQuery,
-                allowsFuzzyMatching: allowsFuzzyMatching,
-                metadataText: metadataText(node)
-            ) {
-                results.append(PakSearchResult(node: node, path: "/" + path, score: score))
-            }
+            candidates.append(makeCandidate(node: node, path: path, metadataText: metadataText(node)))
             if node.isFolder {
-                collectMatches(
+                collectCandidates(
                     in: node,
                     parentPath: path,
-                    normalizedQuery: normalizedQuery,
-                    terms: terms,
-                    isPathQuery: isPathQuery,
-                    allowsFuzzyMatching: allowsFuzzyMatching,
                     metadataText: metadataText,
-                    results: &results
+                    candidates: &candidates
                 )
             }
         }
     }
 
-    private static func matchScore(
-        node: PakNode,
-        path: String,
-        normalizedQuery: String,
-        terms: [String],
-        isPathQuery: Bool,
-        allowsFuzzyMatching: Bool,
-        metadataText: String
-    ) -> Int? {
+    private static func makeCandidate(node: PakNode, path: String, metadataText: String) -> Candidate {
         let name = normalize(node.name)
-        let stem = normalize((node.name as NSString).deletingPathExtension)
-        let fileExtension = normalize((node.name as NSString).pathExtension)
         let normalizedPath = normalize(path)
         let normalizedMetadata = normalize(metadataText)
-        let candidate = Candidate(
+        return Candidate(
+            node: node,
+            displayPath: "/" + path,
             name: name,
-            stem: stem,
-            fileExtension: fileExtension,
+            stem: normalize((node.name as NSString).deletingPathExtension),
+            fileExtension: normalize((node.name as NSString).pathExtension),
             path: normalizedPath,
             pathComponents: normalizedPath.split(separator: "/").map(String.init),
             type: normalize(node.fileType),
@@ -447,7 +439,15 @@ enum PakArchiveSearch {
             metadata: normalizedMetadata,
             compactMetadata: compact(normalizedMetadata)
         )
+    }
 
+    private static func matchScore(
+        candidate: Candidate,
+        normalizedQuery: String,
+        terms: [String],
+        isPathQuery: Bool,
+        allowsFuzzyMatching: Bool
+    ) -> Int? {
         var total = 0
         var hasLeafMatch = false
         let allowsParentPathTerms = terms.count > 1
@@ -700,6 +700,35 @@ enum PakArchiveSearch {
             previous = current
         }
         return previous[right.count]
+    }
+}
+
+/// Keeps the search index for one archive version, and the results of the latest
+/// query, so redrawing a view does not search the whole archive again.
+final class PakArchiveSearchCache {
+    private var version: UUID?
+    private var index: PakArchiveSearch.Index?
+    private var latest: (query: String, results: [PakSearchResult])?
+
+    func results(
+        in pakFile: PakFile,
+        query: String,
+        metadataText: (PakNode) -> String
+    ) -> [PakSearchResult] {
+        if version != pakFile.version {
+            version = pakFile.version
+            index = nil
+            latest = nil
+        }
+        if let latest, latest.query == query {
+            return latest.results
+        }
+
+        let index = self.index ?? PakArchiveSearch.Index(root: pakFile.root, metadataText: metadataText)
+        self.index = index
+        let results = PakArchiveSearch.search(index: index, query: query)
+        latest = (query, results)
+        return results
     }
 }
 

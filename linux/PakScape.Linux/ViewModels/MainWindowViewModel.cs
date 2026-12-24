@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PakScape.Linux.Models;
@@ -19,6 +20,7 @@ namespace PakScape.Linux.ViewModels;
 public partial class MainWindowViewModel : ObservableObject
 {
     private const int MaximumHistoryEntries = 100;
+    private static readonly TimeSpan SearchDelay = TimeSpan.FromMilliseconds(150);
 
     private readonly IArchiveService _archiveService;
     private readonly IArchiveFileTransferService _fileTransferService;
@@ -37,6 +39,7 @@ public partial class MainWindowViewModel : ObservableObject
     private List<ArchiveItemViewModel> _selectedItems = [];
     private ArchiveFolderNode? _currentFolder;
     private string _searchText = string.Empty;
+    private readonly DispatcherTimer _searchTimer = new() { Interval = SearchDelay };
     private string _statusText = "Ready";
     private string _selectionStatus = "0 selected";
     private bool _isBusy;
@@ -74,6 +77,7 @@ public partial class MainWindowViewModel : ObservableObject
             _ => ArchiveSortColumn.Name,
         };
         _sortDescending = !_settings.DefaultSortAscending;
+        _searchTimer.Tick += (_, _) => RebuildCurrentItems();
     }
 
     public event EventHandler? CloseRequested;
@@ -140,7 +144,7 @@ public partial class MainWindowViewModel : ObservableObject
             if (SetProperty(ref _searchText, value))
             {
                 OnPropertyChanged(nameof(IsSearchActive));
-                RebuildCurrentItems();
+                ScheduleSearch();
             }
         }
     }
@@ -1712,7 +1716,7 @@ public partial class MainWindowViewModel : ObservableObject
         ArchiveTreeChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void RebuildFolderTree(ArchiveFolderNode? folderToSelect)
+    private void RebuildFolderTree(ArchiveFolderNode? folderToSelect, ArchiveNode? nodeToSelect = null)
     {
         if (Document is null)
         {
@@ -1744,7 +1748,7 @@ public partial class MainWindowViewModel : ObservableObject
         var selected = folderToSelect is not null && _folderLookup.TryGetValue(folderToSelect, out var match)
             ? match
             : rootViewModel;
-        SelectFolderCore(selected);
+        SelectFolderCore(selected, nodeToSelect);
     }
 
     private FolderNodeViewModel BuildFolderTree(
@@ -1764,17 +1768,35 @@ public partial class MainWindowViewModel : ObservableObject
         return viewModel;
     }
 
-    private void SelectFolderCore(FolderNodeViewModel folder)
+    private void SelectFolderCore(FolderNodeViewModel folder, ArchiveNode? nodeToSelect = null)
     {
         _selectedFolder = folder;
         OnPropertyChanged(nameof(SelectedFolder));
         _currentFolder = folder.Folder;
         OnPropertyChanged(nameof(CurrentFolderPath));
-        RebuildCurrentItems();
+        RebuildCurrentItems(nodeToSelect);
+    }
+
+    /// <summary>
+    /// Waits for a pause in typing before searching the archive. Clearing the search is
+    /// immediate, and any other rebuild already uses the latest text and cancels the wait.
+    /// </summary>
+    private void ScheduleSearch()
+    {
+        _searchTimer.Stop();
+        if (IsSearchActive)
+        {
+            _searchTimer.Start();
+        }
+        else
+        {
+            RebuildCurrentItems();
+        }
     }
 
     private void RebuildCurrentItems(ArchiveNode? nodeToSelect = null)
     {
+        _searchTimer.Stop();
         CurrentItems.Clear();
         if (_currentFolder is null || Document is null)
         {
@@ -1786,7 +1808,7 @@ public partial class MainWindowViewModel : ObservableObject
         var query = SearchText.Trim();
         var searchAllPaths = query.Length > 0;
         var nodes = searchAllPaths
-            ? EnumerateDescendants(Document.Root)
+            ? EnumerateDescendants(Document.Root).Where(new ArchiveSearchQuery(query).Matches)
             : _currentFolder.Children;
         var items = SortItems(nodes
             .Select(node => new ArchiveItemViewModel(
@@ -1794,8 +1816,7 @@ public partial class MainWindowViewModel : ObservableObject
                 ArchiveThumbnailService.CanCreateThumbnail(node)
                     ? () => _thumbnailService.GetThumbnail(node)
                     : null,
-                searchAllPaths ? node.FullPath : null))
-            .Where(item => !searchAllPaths || MatchesArchiveSearch(item, query)));
+                searchAllPaths ? node.FullPath : null)));
         foreach (var item in items)
         {
             item.PropertyChanged += OnItemPropertyChanged;
@@ -1875,42 +1896,6 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private static bool MatchesArchiveSearch(ArchiveItemViewModel item, string query)
-    {
-        var searchable = string.Join(
-            " ",
-            item.Name,
-            Path.GetFileNameWithoutExtension(item.Name),
-            item.TypeText,
-            item.Node.FullPath,
-            item.SearchableMetadata);
-        var compactSearchable = CompactSearchText(searchable);
-
-        return query
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .All(term =>
-            {
-                if (term.Contains('*') || term.Contains('?'))
-                {
-                    return searchable
-                        .Split([' ', '/', '\\'], StringSplitOptions.RemoveEmptyEntries)
-                        .Append(item.Node.FullPath)
-                        .Any(part => ArchiveSearch.MatchesWildcard(term, part));
-                }
-
-                var compactTerm = CompactSearchText(term);
-                return searchable.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                       compactTerm.Length > 0 &&
-                       compactSearchable.Contains(compactTerm, StringComparison.Ordinal);
-            });
-    }
-
-    private static string CompactSearchText(string value) =>
-        new(value
-            .Where(char.IsLetterOrDigit)
-            .Select(char.ToLowerInvariant)
-            .ToArray());
-
     private void RefreshAfterMutation(ArchiveNode? nodeToSelect = null)
     {
         var status = StatusText;
@@ -1918,8 +1903,7 @@ public partial class MainWindowViewModel : ObservableObject
         CurrentItems.Clear();
         SetSelectedItems([]);
         _thumbnailService.Reset();
-        RebuildFolderTree(currentFolder);
-        RebuildCurrentItems(nodeToSelect);
+        RebuildFolderTree(currentFolder, nodeToSelect);
         StatusText = status;
         ArchiveTreeChanged?.Invoke(this, EventArgs.Empty);
     }

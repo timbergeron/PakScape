@@ -188,10 +188,11 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
 
         try
         {
+            var loader = new ArchiveTreeLoader(document.Root);
             foreach (var entry in directoryEntries)
             {
                 var payload = bytes.Slice(entry.Offset, entry.Length).ToArray();
-                ArchiveTreeBuilder.AddFile(document.Root, entry.Path, payload);
+                loader.AddFile(entry.Path, payload);
             }
         }
         catch (ArchiveException exception) when (exception is not ArchiveCorruptException)
@@ -213,10 +214,9 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
             .ToList();
         ArchiveSafetyLimits.EnsureEntryCount(files.Count, "The PAK archive");
 
-        using var stream = new MemoryStream();
-        stream.Write(new byte[HeaderSize]);
-
-        var directory = new List<PakDirectoryEntry>(files.Count);
+        // Validate and place every file first, so the archive is written once
+        // into a buffer of exactly the right size.
+        var directory = new List<(byte[] Name, byte[] Data, int Offset)>(files.Count);
         var encodedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long totalPayloadSize = 0;
         foreach (var entry in files)
@@ -241,39 +241,39 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
                 totalPayloadSize,
                 data.LongLength,
                 "The PAK archive");
-            totalPayloadSize += data.LongLength;
 
-            var projectedSize = stream.Position + data.LongLength;
-            if (projectedSize > int.MaxValue)
+            var offset = HeaderSize + totalPayloadSize;
+            totalPayloadSize += data.LongLength;
+            if (offset + data.LongLength > int.MaxValue)
             {
                 throw new ArchiveValidationException("The PAK archive exceeds the format's 2 GiB limit.");
             }
-            var offset = checked((int)stream.Position);
-            stream.Write(data, 0, data.Length);
-            directory.Add(new PakDirectoryEntry(relativePath, offset, data.Length));
+            directory.Add((encodedName, data, (int)offset));
         }
 
-        var directoryOffset = checked((int)stream.Position);
-        var projectedFinalSize = (long)directoryOffset + ((long)directory.Count * DirectoryEntrySize);
-        if (projectedFinalSize > int.MaxValue)
+        var directoryOffset = HeaderSize + totalPayloadSize;
+        var directoryLength = (long)directory.Count * DirectoryEntrySize;
+        if (directoryOffset + directoryLength > int.MaxValue)
         {
             throw new ArchiveValidationException("The PAK archive exceeds the format's 2 GiB limit.");
         }
-        foreach (var entry in directory)
+
+        var output = new byte[directoryOffset + directoryLength];
+        Encoding.ASCII.GetBytes(Signature).CopyTo(output, 0);
+        WriteInt32(output, 4, (int)directoryOffset);
+        WriteInt32(output, 8, (int)directoryLength);
+
+        var position = (int)directoryOffset;
+        foreach (var (name, data, offset) in directory)
         {
-            stream.Write(EncodeEntryName(entry.Path));
-            WriteInt32(stream, entry.Offset);
-            WriteInt32(stream, entry.Length);
+            data.CopyTo(output, offset);
+            name.CopyTo(output, position);
+            WriteInt32(output, position + EntryNameLength, offset);
+            WriteInt32(output, position + EntryNameLength + sizeof(int), data.Length);
+            position += DirectoryEntrySize;
         }
 
-        var directoryLength = checked((int)stream.Position - directoryOffset);
-
-        stream.Position = 0;
-        stream.Write(Encoding.ASCII.GetBytes(Signature));
-        WriteInt32(stream, directoryOffset);
-        WriteInt32(stream, directoryLength);
-
-        return stream.ToArray();
+        return output;
     }
 
     private static void ValidateNoOverlaps(IEnumerable<PakDirectoryEntry> entries)
@@ -375,11 +375,9 @@ public sealed class PakFormatHandler : IArchiveFormatHandler
         return bytes;
     }
 
-    private static void WriteInt32(Stream stream, int value)
+    private static void WriteInt32(byte[] output, int offset, int value)
     {
-        Span<byte> buffer = stackalloc byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(buffer, value);
-        stream.Write(buffer);
+        BinaryPrimitives.WriteInt32LittleEndian(output.AsSpan(offset, sizeof(int)), value);
     }
 
     private sealed record PakDirectoryEntry(string Path, int Offset, int Length);

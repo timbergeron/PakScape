@@ -337,6 +337,34 @@ public sealed class Pk3FormatHandlerTests
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public async Task Open_RejectsEntriesThatDoNotMatchTheirDeclaredSize(int difference)
+    {
+        var directory = CreateTemporaryDirectory();
+        var path = Path.Combine(directory, "resized.pk3");
+        try
+        {
+            CreateZip(path, archive =>
+            {
+                using var output = archive.CreateEntry("maps/start.txt", CompressionLevel.Optimal).Open();
+                output.Write("original"u8);
+            });
+            var bytes = File.ReadAllBytes(path);
+            var directoryOffset = bytes.AsSpan().IndexOf("PK\x01\x02"u8);
+            bytes[directoryOffset + 24] = (byte)("original".Length + difference);
+            File.WriteAllBytes(path, bytes);
+
+            await Assert.ThrowsAsync<ArchiveCorruptException>(() =>
+                _handler.OpenAsync(path, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void CreateZip(string path, Action<ZipArchive> writeEntries)
     {
         using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite);

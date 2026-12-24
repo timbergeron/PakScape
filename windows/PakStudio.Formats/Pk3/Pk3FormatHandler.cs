@@ -99,19 +99,20 @@ public class Pk3FormatHandler : IArchiveFormatHandler
 
             // Validate the whole directory, including implicit folders and
             // expanded sizes, before allocating any entry payloads.
+            var loader = new ArchiveTreeLoader(document.Root);
             foreach (var (entry, entryPath, isDirectory) in entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (isDirectory)
                 {
-                    ArchiveTreeBuilder.EnsureFolder(document.Root, entryPath);
+                    loader.EnsureFolder(entryPath);
                     continue;
                 }
 
                 var payload = await ReadEntryAsync(entry, entryPath, cancellationToken)
                     .ConfigureAwait(false);
                 var modifiedUtc = GetModifiedUtc(entry);
-                ArchiveTreeBuilder.AddFile(document.Root, entryPath, payload, modifiedUtc);
+                loader.AddFile(entryPath, payload, modifiedUtc);
             }
 
             ArchiveTreeBuilder.SortRecursively(document.Root);
@@ -283,42 +284,37 @@ public class Pk3FormatHandler : IArchiveFormatHandler
         string entryPath,
         CancellationToken cancellationToken)
     {
-        var expectedLength = checked((int)entry.Length);
-        using var output = new MemoryStream(expectedLength);
+        // The declared size was checked against the safety limits before this
+        // point, so read straight into the array the document will keep.
+        var payload = new byte[checked((int)entry.Length)];
         await using var input = entry.Open();
-        var buffer = new byte[128 * 1024];
-        var actualLength = 0L;
+        var actualLength = 0;
         var checksum = new Crc32();
 
-        while (true)
+        while (actualLength < payload.Length)
         {
-            var read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var read = await input.ReadAsync(payload.AsMemory(actualLength), cancellationToken)
+                .ConfigureAwait(false);
             if (read == 0)
             {
-                break;
-            }
-
-            actualLength += read;
-            if (actualLength > ArchiveSafetyLimits.MaximumFileSize || actualLength > entry.Length)
-            {
                 throw new ArchiveCorruptException(
-                    $"{ArchiveLabel} entry '{entryPath}' expands beyond its declared safe size.");
+                    $"{ArchiveLabel} entry '{entryPath}' does not match its declared expanded size.");
             }
-            checksum.Append(buffer.AsSpan(0, read));
-            output.Write(buffer, 0, read);
+            checksum.Append(payload.AsSpan(actualLength, read));
+            actualLength += read;
         }
 
-        if (actualLength != entry.Length)
+        if (await input.ReadAsync(new byte[1], cancellationToken).ConfigureAwait(false) != 0)
         {
             throw new ArchiveCorruptException(
-                $"{ArchiveLabel} entry '{entryPath}' does not match its declared expanded size.");
+                $"{ArchiveLabel} entry '{entryPath}' expands beyond its declared safe size.");
         }
         if (checksum.GetCurrentHashAsUInt32() != entry.Crc32)
         {
             throw new ArchiveCorruptException(
                 $"{ArchiveLabel} entry '{entryPath}' failed its CRC32 checksum. The archive may be damaged.");
         }
-        return output.ToArray();
+        return payload;
     }
 
     private (string Path, bool IsDirectory) ValidatePath(string rawPath)

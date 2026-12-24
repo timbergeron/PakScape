@@ -204,6 +204,12 @@ Notable user-visible changes are documented here.
 
 ### Changed
 
+- Searching is faster in large archives. macOS prepares an archive's search text
+  once and reuses it until the archive changes, instead of searching again each
+  time the window redraws. Windows and Linux wait for a short pause in typing
+  and build list rows only for the files that match.
+- Windows and Linux open archives with large folders faster, use less memory
+  while opening and saving, and rebuild the file list once per edit, not twice.
 - Closing an edited archive on macOS always asks whether to save it. macOS
   otherwise writes the file and says nothing unless "Ask to keep changes when
   closing documents" is on, and saving an archive rewrites the whole file.

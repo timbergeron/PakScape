@@ -139,6 +139,23 @@ public sealed class PakFormatHandlerTests
     }
 
     [Fact]
+    public void Serialize_WritesHeaderPayloadsAndDirectoryInOrder()
+    {
+        var document = new ArchiveDocument { FormatId = "pak" };
+        ArchiveTreeBuilder.AddFile(document.Root, "b.txt", [4, 5]);
+        ArchiveTreeBuilder.AddFile(document.Root, "empty.txt", []);
+        ArchiveTreeBuilder.AddFile(document.Root, "a.txt", [1, 2, 3]);
+
+        var expected = CreatePak(
+            ("a.txt", 12, [1, 2, 3]),
+            ("b.txt", 15, [4, 5]),
+            ("empty.txt", 17, []));
+
+        Assert.Equal(expected, _handler.Serialize(document));
+        Assert.Equal(12, _handler.Serialize(new ArchiveDocument()).Length);
+    }
+
+    [Fact]
     public void Serialize_PathLongerThanFormatLimit_Throws()
     {
         var document = new ArchiveDocument

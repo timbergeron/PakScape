@@ -509,12 +509,8 @@ struct ContentView: View {
 
     private var archiveSearchResults: [PakSearchResult]? {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, let root = model.pakFile?.root else { return nil }
-        return PakArchiveSearch.search(
-            root: root,
-            query: query,
-            metadataText: { model.searchableMetadata(for: $0) }
-        )
+        guard !query.isEmpty else { return nil }
+        return model.searchArchive(query: query)
     }
 
     private func displayedNodes(in folder: PakNode) -> [PakNode] {

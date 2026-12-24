@@ -74,6 +74,16 @@ internal sealed class ArchiveWindowHarness : IDisposable
         Pump();
     }
 
+    /// <summary>
+    /// Lets the pause that search waits for after typing run out. Timers only fire while the
+    /// dispatcher's own loop runs, so pumping queued jobs is not enough.
+    /// </summary>
+    public static void WaitForSearch()
+    {
+        using var pause = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        Dispatcher.UIThread.MainLoop(pause.Token);
+    }
+
     public void Press(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
     {
         Window.KeyPressQwerty(key, modifiers);

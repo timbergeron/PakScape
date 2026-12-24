@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using PakStudio.App.Commands;
 using PakStudio.App.Services;
 using PakStudio.Core.Documents;
@@ -21,6 +22,7 @@ public sealed class MainWindowViewModel : ViewModelBase
 {
     private const string ClipboardFormat = "PakScape.ArchiveClipboardId";
     private const int MaximumHistoryEntries = 50;
+    private static readonly TimeSpan SearchDelay = TimeSpan.FromMilliseconds(150);
 
     private readonly IArchiveService _archiveService;
     private readonly IArchiveWindowService _archiveWindowService;
@@ -51,6 +53,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     private ArchiveClipboardPayload? _clipboardPayload;
     private IReadOnlyList<string> _clipboardExportedPaths = [];
     private string _searchText = string.Empty;
+    private readonly DispatcherTimer _searchTimer = new() { Interval = SearchDelay };
     private string _statusText = "Ready";
     private string _selectionStatus = "0 selected";
     private bool _isBusy;
@@ -84,6 +87,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         _thumbnailService = thumbnailService;
         _itemInfoWindowService = itemInfoWindowService;
         _detailsColumnLayoutService = detailsColumnLayoutService;
+        _searchTimer.Tick += (_, _) => RebuildCurrentItems();
 
         /* Newly opened windows start from the preferred view and sort order. */
         _activeViewMode = _settings.DefaultView;
@@ -295,7 +299,7 @@ public sealed class MainWindowViewModel : ViewModelBase
             if (SetProperty(ref _searchText, value))
             {
                 OnPropertyChanged(nameof(IsSearchActive));
-                RebuildCurrentItems();
+                ScheduleSearch();
             }
         }
     }
@@ -515,13 +519,13 @@ public sealed class MainWindowViewModel : ViewModelBase
         NavigateToFolder(folder.Folder);
     }
 
-    private void SelectFolderCore(FolderTreeNodeViewModel folder)
+    private void SelectFolderCore(FolderTreeNodeViewModel folder, ArchiveNode? nodeToSelect = null)
     {
 
         SelectedFolder = folder;
         _currentFolder = folder.Folder;
         OnPropertyChanged(nameof(CurrentFolderPath));
-        RebuildCurrentItems();
+        RebuildCurrentItems(nodeToSelect);
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -1983,7 +1987,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(WindowTitle));
     }
 
-    private void RebuildFolderTree(ArchiveFolderNode? folderToSelect)
+    private void RebuildFolderTree(ArchiveFolderNode? folderToSelect, ArchiveNode? nodeToSelect = null)
     {
         if (Document is null)
         {
@@ -2008,7 +2012,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         var selectedFolder = folderToSelect is not null && _folderLookup.TryGetValue(folderToSelect, out var selected)
             ? selected
             : rootViewModel;
-        SelectFolderCore(selectedFolder);
+        SelectFolderCore(selectedFolder, nodeToSelect);
         selectedFolder.IsSelected = true;
     }
 
@@ -2025,8 +2029,26 @@ public sealed class MainWindowViewModel : ViewModelBase
         return viewModel;
     }
 
+    /// <summary>
+    /// Waits for a pause in typing before searching the archive. Clearing the search is
+    /// immediate, and any other rebuild already uses the latest text and cancels the wait.
+    /// </summary>
+    private void ScheduleSearch()
+    {
+        _searchTimer.Stop();
+        if (IsSearchActive)
+        {
+            _searchTimer.Start();
+        }
+        else
+        {
+            RebuildCurrentItems();
+        }
+    }
+
     private void RebuildCurrentItems(ArchiveNode? nodeToSelect = null)
     {
+        _searchTimer.Stop();
         CurrentItems.Clear();
 
         if (_currentFolder is null || Document is null)
@@ -2038,7 +2060,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         var query = SearchText.Trim();
         var searchAllPaths = query.Length > 0;
         var nodes = searchAllPaths
-            ? EnumerateDescendants(Document.Root)
+            ? EnumerateDescendants(Document.Root).Where(new ArchiveSearchQuery(query).Matches)
             : _currentFolder.Children;
         var items = nodes
             .Select(node => new ArchiveItemViewModel(
@@ -2048,7 +2070,6 @@ public sealed class MainWindowViewModel : ViewModelBase
                     ? () => _thumbnailService.GetThumbnail(node)
                     : null,
                 searchAllPaths ? node.FullPath : null))
-            .Where(item => !searchAllPaths || MatchesArchiveSearch(item, query))
             .OrderByDescending(item => item.IsFolder)
             .ThenBy(item => item.Node, Comparer<ArchiveNode>.Create(CompareNodes));
         foreach (var item in items)
@@ -2082,42 +2103,6 @@ public sealed class MainWindowViewModel : ViewModelBase
             }
         }
     }
-
-    private static bool MatchesArchiveSearch(ArchiveItemViewModel item, string query)
-    {
-        var searchable = string.Join(
-            " ",
-            item.Name,
-            Path.GetFileNameWithoutExtension(item.Name),
-            item.TypeText,
-            item.SearchPath,
-            item.SearchableMetadata);
-        var compactSearchable = CompactSearchText(searchable);
-
-        return query
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .All(term =>
-            {
-                if (term.Contains('*') || term.Contains('?'))
-                {
-                    return searchable
-                        .Split([' ', '/', '\\'], StringSplitOptions.RemoveEmptyEntries)
-                        .Append(item.SearchPath ?? string.Empty)
-                        .Any(part => ArchiveSearch.MatchesWildcard(term, part));
-                }
-
-                var compactTerm = CompactSearchText(term);
-                return searchable.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                       compactTerm.Length > 0 &&
-                       compactSearchable.Contains(compactTerm, StringComparison.Ordinal);
-            });
-    }
-
-    private static string CompactSearchText(string value) =>
-        new(value
-            .Where(char.IsLetterOrDigit)
-            .Select(char.ToLowerInvariant)
-            .ToArray());
 
     private int CompareNodes(ArchiveNode left, ArchiveNode right)
     {
@@ -2227,8 +2212,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
         var status = StatusText;
         var currentFolder = _currentFolder;
-        RebuildFolderTree(currentFolder);
-        RebuildCurrentItems(nodeToSelect);
+        RebuildFolderTree(currentFolder, nodeToSelect);
         StatusText = status;
     }
 

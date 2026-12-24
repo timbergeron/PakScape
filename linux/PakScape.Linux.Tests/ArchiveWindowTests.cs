@@ -61,6 +61,8 @@ public sealed class ArchiveWindowTests
             search.CaretIndex = 5;
             Press(PhysicalKey.Backspace);
             Assert.Equal("maps", search.Text);
+            ArchiveWindowHarness.WaitForSearch();
+            Assert.Contains(model.CurrentItems, item => item.Name == "maps.txt");
             model.SetSelectedItems([model.CurrentItems.Single(item => item.Name == "maps")]);
             model.OpenSelectedCommand.Execute(null);
             Pump();

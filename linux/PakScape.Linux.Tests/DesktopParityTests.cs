@@ -212,10 +212,10 @@ public sealed class DesktopParityTests
         var search = app.Find<TextBox>("ArchiveSearchBox");
         Assert.True(search.IsFocused);
         search.Text = "start";
-        app.Pump();
+        ArchiveWindowHarness.WaitForSearch();
         Assert.Equal("/maps/start.bsp", Assert.Single(app.Model.CurrentItems).PrimaryText);
         search.Text = "nothing";
-        app.Pump();
+        ArchiveWindowHarness.WaitForSearch();
         Assert.True(app.Model.HasNoSearchResults);
         app.Press(PhysicalKey.Escape);
         Assert.Equal(string.Empty, app.Model.SearchText);

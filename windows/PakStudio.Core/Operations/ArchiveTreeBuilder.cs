@@ -112,7 +112,7 @@ public static class ArchiveTreeBuilder
         }
     }
 
-    private static IReadOnlyList<string> SplitValidatedPath(string? path, bool allowEmpty)
+    internal static IReadOnlyList<string> SplitValidatedPath(string? path, bool allowEmpty)
     {
         if (string.IsNullOrEmpty(path))
         {

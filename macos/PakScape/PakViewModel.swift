@@ -117,7 +117,7 @@ final class PakViewModel: NSObject, ObservableObject {
     private var previewImageRequests: [PakNode.ID: Task<Void, Never>] = [:]
     private var detailsTextCacheVersion: UUID?
     private var detailsTextCache: [PakNode.ID: String] = [:]
-    private var searchableMetadataCache: [PakNode.ID: String] = [:]
+    private let archiveSearchCache = PakArchiveSearchCache()
 
     var canNavigateBack: Bool {
         !backStack.isEmpty
@@ -1418,26 +1418,29 @@ final class PakViewModel: NSObject, ObservableObject {
         return summary
     }
 
-    func searchableMetadata(for node: PakNode) -> String {
-        guard !node.isFolder else { return "" }
+    /// Searches the whole archive. Repeating a query is free until the archive changes.
+    func searchArchive(query: String) -> [PakSearchResult]? {
+        guard let pakFile else { return nil }
+        return archiveSearchCache.results(
+            in: pakFile,
+            query: query,
+            metadataText: { searchableMetadata(for: $0, in: pakFile) }
+        )
+    }
 
-        invalidateDetailsCacheIfNeeded()
-        if let cached = searchableMetadataCache[node.id] {
-            return cached
-        }
+    private func searchableMetadata(for node: PakNode, in pakFile: PakFile) -> String {
+        guard !node.isFolder else { return "" }
 
         let data = try? PakNodeData.boundedSource(
             for: node,
-            originalData: pakFile?.data,
+            originalData: pakFile.data,
             maximumLength: PakFormatInspector.inspectionByteLimit(for: node.name)
         ).materialize()
-        let text = PakFormatInspector.searchableText(
+        return PakFormatInspector.searchableText(
             fileName: node.name,
             data: data,
             fileSize: node.fileSize
         )
-        searchableMetadataCache[node.id] = text
-        return text
     }
 
     private func invalidateDetailsCacheIfNeeded() {
@@ -1446,7 +1449,6 @@ final class PakViewModel: NSObject, ObservableObject {
 
         detailsTextCacheVersion = currentVersion
         detailsTextCache.removeAll(keepingCapacity: true)
-        searchableMetadataCache.removeAll(keepingCapacity: true)
     }
 
     func previewImage(for node: PakNode) -> NSImage? {
