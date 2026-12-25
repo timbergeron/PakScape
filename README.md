@@ -25,7 +25,7 @@ Each edition uses the platform's native desktop conventions while sharing the sa
 - Read and write PAK, PK3, and ZIP-based KPF archives with traversal, duplicate-path, symlink, and size validation.
 - Integrate with platform file pickers, recent files, drag and drop, and native keyboard navigation.
 
-GitHub Actions builds and tests all three editions on every push and pull request to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development checklist, [CHANGELOG.md](CHANGELOG.md) for unreleased changes, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+On every push and pull request to `main`, GitHub Actions builds and tests the editions the change can affect; start the Build workflow by hand to build all three. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development checklist, [CHANGELOG.md](CHANGELOG.md) for unreleased changes, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## Licensing
 

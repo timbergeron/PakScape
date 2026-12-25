@@ -12,9 +12,10 @@ on:
 permissions:
   contents: read
 
-# Supersede stale PR runs, but let every push to main finish so each commit gets a full build.
+# Supersede stale PR runs. Pushes to main each get their own group, so one that is waiting
+# for a runner does not hold up the next.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -24,8 +25,37 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
 
 jobs:
+  # Mac runners can be scarce, so only build the platforms a change can affect.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      macos: ${{ steps.platforms.outputs.macos }}
+      windows: ${{ steps.platforms.outputs.windows }}
+      linux: ${{ steps.platforms.outputs.linux }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Find affected platforms
+        id: platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Naming bash turns on pipefail, so a broken script fails here instead of skipping everything.
+        shell: bash
+        run: .github/scripts/changed-platforms.sh | tee -a "$GITHUB_OUTPUT"
+
   macos:
     name: macOS
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
     timeout-minutes: 30
 
@@ -50,11 +80,13 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: ../native/scripts/build-macos.sh
 
-      - name: Test
-        run: swift test --configuration release
-
-      - name: Build app
+      # Both mostly wait on single-threaded compiles, so they run side by side.
+      - name: Test and build app
         run: |
+          swift test --configuration release > "$RUNNER_TEMP/tests.log" 2>&1 &
+          tests=$!
+
+          build_status=0
           xcodebuild \
             -project PakScape.xcodeproj \
             -scheme PakScape \
@@ -63,7 +95,17 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             ARCHS="arm64 x86_64" \
-            ONLY_ACTIVE_ARCH=NO
+            ONLY_ACTIVE_ARCH=NO || build_status=$?
+
+          test_status=0
+          wait "$tests" || test_status=$?
+          echo "::group::Tests"
+          cat "$RUNNER_TEMP/tests.log"
+          echo "::endgroup::"
+
+          if [ "$build_status" -ne 0 ]; then echo "::error::The app did not build"; fi
+          if [ "$test_status" -ne 0 ]; then echo "::error::The tests failed"; fi
+          [ "$build_status" -eq 0 ] && [ "$test_status" -eq 0 ]
 
       - name: Package disk image
         run: |
@@ -97,6 +139,8 @@ jobs:
 
   windows:
     name: Windows
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -109,6 +153,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up .NET
+        id: dotnet
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
@@ -125,6 +170,13 @@ jobs:
         if: steps.native-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ../native/scripts/build-windows.ps1
+
+      - name: Restore package cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
+          restore-keys: nuget-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore packages
         run: dotnet restore PakStudio.sln
@@ -152,6 +204,8 @@ jobs:
 
   linux:
     name: Ubuntu ${{ matrix.label }}
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
 
@@ -173,6 +227,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up .NET
+        id: dotnet
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: |
@@ -196,6 +251,13 @@ jobs:
       - name: Build native libraries
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: native/scripts/build-linux.sh
+
+      - name: Restore package cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('**/*.csproj', '**/Directory.Build.props') }}
+          restore-keys: nuget-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Restore packages
         run: dotnet restore linux/PakScape.Linux.slnx

@@ -39,4 +39,4 @@ xcodebuild \
 
 For Linux changes, build `linux/PakScape.Linux.slnx` in Release mode and validate the Debian package on Ubuntu 24.04.
 
-GitHub Actions must pass for the macOS, Windows, and Linux jobs before merging.
+GitHub Actions must pass before merging. It skips the macOS, Windows, or Linux job when the change cannot affect that platform.
