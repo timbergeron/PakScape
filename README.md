@@ -2,6 +2,20 @@
 
 PakScape is a Quake `.pak`, `.pk3`, and KEX Engine `.kpf` archive browser and editor for macOS, Windows, and Linux, inspired by the original PakScape developed by Peter Engström.
 
+![A PAK archive open in PakScape on macOS, with models and sprites shown as thumbnails](docs/images/archive-icons.png)
+
+<table>
+  <tr>
+    <td width="45%"><img src="docs/images/model-viewer.png" alt="A Quake MDL barrel in the interactive model viewer"></td>
+    <td width="55%" rowspan="2"><img src="docs/images/level-overview.png" alt="Overview of a BSP level with armor, megahealth, powerup, and weapon markers"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/skybox-viewer.png" alt="A sunset skybox in the interactive skybox viewer"></td>
+  </tr>
+</table>
+
+<sub>Shown on macOS with a sample archive. The level is “Hounds of The Depths” by Nolcoz, from [LibreQuake](https://github.com/lavenderdotpet/LibreQuake).</sub>
+
 ## Platform editions
 
 | Platform | Desktop stack | Supported systems | Documentation |
