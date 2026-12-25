@@ -1507,7 +1507,7 @@ final class PakArchiveCoreTests: XCTestCase {
         let model = PakNode(name: "v_shot.mdl")
         let mesh = PakNode(name: "ogre.md5mesh")
         let skin = PakNode(name: "ogre.png")
-        let cache = PakThumbnailCache<String>()
+        var cache = PakThumbnailCache<String>()
         let opened = UUID()
         cache.store("shot", for: model, version: opened, source: PakThumbnailSource(node: model))
         cache.store("ogre", for: mesh, version: opened, source: PakThumbnailSource(node: mesh, companion: skin))
@@ -1539,7 +1539,7 @@ final class PakArchiveCoreTests: XCTestCase {
     }
 
     func testThumbnailsOfDeletedNodesLastAsLongAsUndoKeepsThem() {
-        let cache = PakThumbnailCache<String>()
+        var cache = PakThumbnailCache<String>()
         let version = UUID()
         var node: PakNode? = PakNode(name: "a.lmp")
         let id = node!.id

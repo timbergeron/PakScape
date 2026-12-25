@@ -748,7 +748,9 @@ struct PakThumbnailSource: Equatable {
 
 /// Thumbnails that outlive edits to the archive. After an edit, each one is checked
 /// against its source the next time it is shown and dropped only if that changed.
-final class PakThumbnailCache<Image> {
+///
+/// A struct because Swift 6.3 crashes optimizing the deinit of a generic class here.
+struct PakThumbnailCache<Image> {
     private struct Entry {
         weak var node: PakNode?
         let image: Image
@@ -759,7 +761,7 @@ final class PakThumbnailCache<Image> {
     private var entries: [PakNode.ID: Entry] = [:]
 
     /// `source` can be costly to work out, so it is only read once per archive version.
-    func image(for node: PakNode, version: UUID?, source: () -> PakThumbnailSource) -> Image? {
+    mutating func image(for node: PakNode, version: UUID?, source: () -> PakThumbnailSource) -> Image? {
         guard let entry = entries[node.id] else { return nil }
         if entry.version == version { return entry.image }
         guard entry.source == source() else {
@@ -770,16 +772,16 @@ final class PakThumbnailCache<Image> {
         return entry.image
     }
 
-    func store(_ image: Image, for node: PakNode, version: UUID?, source: PakThumbnailSource) {
+    mutating func store(_ image: Image, for node: PakNode, version: UUID?, source: PakThumbnailSource) {
         entries[node.id] = Entry(node: node, image: image, source: source, version: version)
     }
 
     /// Undo keeps deleted nodes alive, so their thumbnails stay until it lets go of them.
-    func removeReleasedNodes() {
+    mutating func removeReleasedNodes() {
         entries = entries.filter { $0.value.node != nil }
     }
 
-    func removeAll() {
+    mutating func removeAll() {
         entries.removeAll(keepingCapacity: true)
     }
 }

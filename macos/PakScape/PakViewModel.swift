@@ -112,7 +112,7 @@ final class PakViewModel: NSObject, ObservableObject {
     private var audioPreviewProgress: Double = 0
     private var previewImageCacheVersion: UUID?
     private var previewImageCacheUsesDarkAppearance: Bool?
-    private let previewImageCache = PakThumbnailCache<NSImage>()
+    private var previewImageCache = PakThumbnailCache<NSImage>()
     private var previewImageMisses: Set<PakNode.ID> = []
     private var previewImageRequests: [PakNode.ID: Task<Void, Never>] = [:]
     private var detailsTextCacheVersion: UUID?
