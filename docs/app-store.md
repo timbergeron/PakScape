@@ -3,8 +3,8 @@
 - App Store Connect app: 6820197786
 - Bundle ID: timbergeron.PakScape
 - Team: 36AUSRR8UM
-- Version: 1.0.1
-- Build: 2
+- Version: 1.0.3
+- Build: 4
 - Price: Free
 - Category: Utilities
 - Name: PakScape
