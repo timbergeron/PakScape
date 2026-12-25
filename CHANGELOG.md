@@ -4,6 +4,8 @@ Notable user-visible changes are documented here.
 
 ## Unreleased
 
+## 1.0.3 - 2026-12-24
+
 ### Added
 
 - Linux catches up with Windows and macOS. New on Linux:
@@ -28,6 +30,20 @@ Notable user-visible changes are documented here.
   the View menu marks the current view, icons are drawn rather than emoji, and
   the context menu, dialogs, and window title read as they do on Windows. Opening
   an archive from a window that is still blank reuses that window.
+- Searching is faster in large archives. macOS prepares an archive's search text
+  once and reuses it until the archive changes, instead of searching again each
+  time the window redraws. Windows and Linux wait for a short pause in typing
+  and build list rows only for the files that match.
+- Windows and Linux open archives with large folders faster, use less memory
+  while opening and saving, and rebuild the file list once per edit, not twice.
+- Windows and Linux stay responsive while a large PAK is saved or backed up. An
+  item renamed during a save stays marked as unsaved, and the archive itself
+  cannot be renamed until the save is done.
+- macOS keeps thumbnails when an archive is edited. Only a file that was renamed,
+  or whose neighbouring preview image changed, is drawn again.
+- Closing an edited archive on macOS always asks whether to save it. macOS
+  otherwise writes the file and says nothing unless "Ask to keep changes when
+  closing documents" is on, and saving an archive rewrites the whole file.
 
 ### Fixed
 
@@ -80,46 +96,8 @@ Notable user-visible changes are documented here.
 - The macOS app builds again: the previous release left behind call sites for a
   renamed helper, deleted inline-rename state, and a file-private image renderer
   used from another file.
-- Linux can now drag items out of the archive from every view, not only
-  Details, and pressing a selected item no longer drops the rest of a
-  multi-item selection before the drag starts.
-- Fixed Linux icon views not drawing the selected item's border.
-- Fixed Windows drag-out losing a multi-item selection when pressing a selected
-  file or folder, so the whole selection can be copied to the desktop or Explorer.
-- Windows replacement exports prepare the complete output before replacing the
-  original; Windows and Linux exports reject missing file payloads.
-- Replacement imports on every platform validate the resulting archive's entry
-  and size limits, allowing replacements at capacity while preserving originals
-  if reading or validation fails.
-- macOS clipboard copies reject unreadable files, omit descendants of selected
-  folders, and preserve live edits made after Cut when moving within a document.
-  Deleted cut items are rejected before modifying the destination.
-- macOS ZIP saving accepts empty folders at the maximum supported path depth.
-- Demo playback now includes a bounded snapshot of the open archive on every
-  platform, including new documents, PK3/KPF maps, and unsaved edits.
-- macOS PAK loading merges folder paths case-insensitively and counts implicit
-  folders toward the entry limit; ZIP preflight also counts implicit folders and
-  rejects directory entries containing file data.
-- macOS imports, pastes, moves, and new folders validate destination path depth
-  before modifying the document.
-- Windows and Linux direct additions enforce archive entry and size limits, and
-  moves validate the entire selection and cross-archive limits before detaching
-  any items.
-- Windows and Linux bulk imports reuse their validated import budget when
-  building child items, avoiding repeated full-archive scans.
-- Windows file browsing now supports typing a filename prefix to select an item
-  in all four views, including cycling matches by repeating the first letter.
-- Windows and Linux imports and new items now include the destination folder in
-  path-depth validation, preventing edits that exceed the save limit.
-- Windows and Linux archive readers count implicit folders toward the entry
-  limit. PK3 and KPF readers validate all directory entries before decoding file
-  data and reject directory entries containing file payloads.
-- Moving a selection from multiple folders now preserves names of items already
-  in the destination folder on Windows and Linux.
-- Windows and Linux wildcard searches no longer use regex backtracking, and
-  `.loc` and `.src` files receive text previews.
-- Linux Undo and Redo release thumbnails belonging to replaced archive nodes.
-- Native audio regression assertions now remain active in Release builds.
+
+## 1.0.2 - 2026-11-18
 
 ### Added
 
@@ -131,6 +109,26 @@ Notable user-visible changes are documented here.
   the folder under the pointer, including sidebar folders.
 - Interactive IQM v2 model previews with embedded skeletal animations and
   archive texture lookup on macOS, Windows, and Linux.
+
+### Changed
+
+- Windows now ships as a single portable `PakScape.exe` with the .NET runtime
+  and native preview libraries bundled, replacing the installer. File
+  associations are registered from inside the app.
+
+### Fixed
+
+- Linux can now drag items out of the archive from every view, not only
+  Details, and pressing a selected item no longer drops the rest of a
+  multi-item selection before the drag starts.
+- Fixed Linux icon views not drawing the selected item's border.
+- Fixed Windows drag-out losing a multi-item selection when pressing a selected
+  file or folder, so the whole selection can be copied to the desktop or Explorer.
+
+## 1.0.1 - 2026-10-07
+
+### Added
+
 - Duplicate-item prompts when dragging, adding, or pasting files from disk:
   Keep Both, Stop, or Replace on macOS; Keep Both, Skip, Cancel, or Replace
   on Windows and Linux. Replacement preserves undo history and only removes
@@ -204,23 +202,6 @@ Notable user-visible changes are documented here.
 
 ### Changed
 
-- Searching is faster in large archives. macOS prepares an archive's search text
-  once and reuses it until the archive changes, instead of searching again each
-  time the window redraws. Windows and Linux wait for a short pause in typing
-  and build list rows only for the files that match.
-- Windows and Linux open archives with large folders faster, use less memory
-  while opening and saving, and rebuild the file list once per edit, not twice.
-- Windows and Linux stay responsive while a large PAK is saved or backed up. An
-  item renamed during a save stays marked as unsaved, and the archive itself
-  cannot be renamed until the save is done.
-- macOS keeps thumbnails when an archive is edited. Only a file that was renamed,
-  or whose neighbouring preview image changed, is drawn again.
-- Closing an edited archive on macOS always asks whether to save it. macOS
-  otherwise writes the file and says nothing unless "Ask to keep changes when
-  closing documents" is on, and saving an archive rewrites the whole file.
-- Windows now ships as a single portable `PakScape.exe` with the .NET runtime
-  and native preview libraries bundled, replacing the installer. File
-  associations are registered from inside the app.
 - Linux contextual conversion menus are now file-specific, removing the generic
   contextual Save As submenu.
 - Audio preview thumbnails now use a warm rust/olive/grey gradient in place of
@@ -243,6 +224,43 @@ Notable user-visible changes are documented here.
 - Cross-document cut/paste safely copies into the destination so Undo remains scoped to one archive.
 - Native macOS thumbnails stage bounded payload ranges off the main thread, queue at most 32 requests, and limit Quick Look generation to four concurrent jobs.
 - Windows and Linux audio preview no longer depends on optional system codecs or an external `mpv` process.
+
+### Fixed
+
+- Windows replacement exports prepare the complete output before replacing the
+  original; Windows and Linux exports reject missing file payloads.
+- Replacement imports on every platform validate the resulting archive's entry
+  and size limits, allowing replacements at capacity while preserving originals
+  if reading or validation fails.
+- macOS clipboard copies reject unreadable files, omit descendants of selected
+  folders, and preserve live edits made after Cut when moving within a document.
+  Deleted cut items are rejected before modifying the destination.
+- macOS ZIP saving accepts empty folders at the maximum supported path depth.
+- Demo playback now includes a bounded snapshot of the open archive on every
+  platform, including new documents, PK3/KPF maps, and unsaved edits.
+- macOS PAK loading merges folder paths case-insensitively and counts implicit
+  folders toward the entry limit; ZIP preflight also counts implicit folders and
+  rejects directory entries containing file data.
+- macOS imports, pastes, moves, and new folders validate destination path depth
+  before modifying the document.
+- Windows and Linux direct additions enforce archive entry and size limits, and
+  moves validate the entire selection and cross-archive limits before detaching
+  any items.
+- Windows and Linux bulk imports reuse their validated import budget when
+  building child items, avoiding repeated full-archive scans.
+- Windows file browsing now supports typing a filename prefix to select an item
+  in all four views, including cycling matches by repeating the first letter.
+- Windows and Linux imports and new items now include the destination folder in
+  path-depth validation, preventing edits that exceed the save limit.
+- Windows and Linux archive readers count implicit folders toward the entry
+  limit. PK3 and KPF readers validate all directory entries before decoding file
+  data and reject directory entries containing file payloads.
+- Moving a selection from multiple folders now preserves names of items already
+  in the destination folder on Windows and Linux.
+- Windows and Linux wildcard searches no longer use regex backtracking, and
+  `.loc` and `.src` files receive text previews.
+- Linux Undo and Redo release thumbnails belonging to replaced archive nodes.
+- Native audio regression assertions now remain active in Release builds.
 
 ### Security
 
